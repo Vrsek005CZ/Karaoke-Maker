@@ -85,6 +85,7 @@ class Api:
         self._extra = []           # písničky přidané odjinud než ze vstupní složky
         self._songs = {}           # klíč -> (Song, cesta pro příkazovou řádku)
         self._proc = None
+        self._job = {"running": False, "code": None, "error": None, "id": 0, "realign": False}
         self._current = None       # (název písničky, krok) právě zpracovávané
         self._downloading = False
         self._events = queue.Queue()
@@ -270,7 +271,9 @@ class Api:
                "--device", st["device"], "--res", st["res"]]
         if st.get("lang"):
             cmd += ["--lang", st["lang"]]
-        if opts.get("rerender"):
+        if opts.get("realign"):  # dočasování podle ručních kotev - jen text, bez videa
+            cmd += ["--realign", "--no-video"]
+        elif opts.get("rerender"):
             cmd.append("--rerender")
         if opts.get("force"):
             cmd.append("--force")
@@ -280,6 +283,8 @@ class Api:
                                       stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                       creationflags=NO_WINDOW)
         self._current = None
+        self._job = {"running": True, "code": None, "error": None, "id": time.time(),
+                     "realign": bool(opts.get("realign"))}
         self._push("job_started", {"keys": [k for k in keys if k in self._songs],
                                    "rerender": bool(opts.get("rerender"))})
         self._push("log", "> " + subprocess.list2cmdline(cmd[1:]))
@@ -302,6 +307,8 @@ class Api:
                     self._current = (ev["name"], None)
                 elif ev.get("ev") == "stage" and self._current:
                     self._current = (self._current[0], ev.get("stage"))
+                elif ev.get("ev") in ("error", "fatal"):
+                    self._job["error"] = ev.get("msg")
                 self._push("job", ev)
             else:
                 self._push("log", line)
@@ -319,6 +326,7 @@ class Api:
             handle(buf)
         code = proc.wait()
         self._proc = None
+        self._job.update(running=False, code=code)
         self._push("exit", {"code": code})
 
     def cancel(self):
@@ -474,9 +482,33 @@ class Api:
                 if text:
                     words.append({"word": text, "start": round(max(0.0, a), 3),
                                   "end": round(max(a + 0.01, b), 3)})
+                    if w.get("anchor") and len(words) == 1:  # ruční kotva = začátek řádku
+                        words[0]["anchor"] = True
             if words:
                 out.append(words)
         return out
+
+    def timing_realign(self, key: str, lines):
+        """Znovu načasuje text podle ručních kotev (začátků řádků označených v editoru)."""
+        sw = self._song_work(key)
+        if sw is None:
+            return {"error": "Písnička nenalezena."}
+        if self._proc is not None:
+            return {"error": "Právě běží jiné zpracování - počkej, až doběhne."}
+        lines = self._clean_lines(lines)
+        anchors = {str(i): ln[0]["start"] for i, ln in enumerate(lines) if ln[0].get("anchor")}
+        if not anchors:
+            return {"error": "Nejdřív ukotvi aspoň jeden začátek řádku."}
+        work = sw[1]
+        (work / "anchors.json").write_text(
+            json.dumps({"lines": [[w["word"] for w in ln] for ln in lines], "anchors": anchors},
+                       ensure_ascii=False), encoding="utf-8")
+        (work / "lyrics.draft.json").unlink(missing_ok=True)
+        r = self.start([key], {"realign": True})
+        return {**r, "id": self._job["id"]} if r.get("ok") else r
+
+    def job_state(self):
+        return dict(self._job)
 
     def timing_load(self, key: str):
         sw = self._song_work(key)

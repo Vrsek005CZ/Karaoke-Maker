@@ -536,6 +536,82 @@ def align_txt(vocals: Path, txt: Path, device: str, model_name: str, lang, force
             "segments": segments}
 
 
+def align_anchored(vocals: Path, line_words: list, anchors: dict, device: str, model_name: str,
+                   lang) -> dict:
+    """
+    Časování podle ručních kotev z editoru: anchors = {index řádku: začátek v s}.
+    Text mezi dvěma kotvami se zarovná najednou přímo na zvuk (wav2vec2 přes
+    WhisperX) jen v úseku [kotva, další kotva] - nezávisle na přepisu Whisperu,
+    takže funguje i tam, kde Whisper zpěv nerozpoznal (rap, efekty, intro).
+    line_words = [[slovo, ...], ...]  -> stejná struktura jako align_txt
+    """
+    import whisperx
+
+    audio = whisperx.load_audio(str(vocals))
+    dur = len(audio) / 16000
+    language = lang
+    if not language:  # jazyk z uloženého přepisu, ať se nemusí přepisovat znovu
+        cached = sorted(vocals.parent.glob("whisper_*.json"))
+        language = (json.loads(cached[0].read_text(encoding="utf-8")).get("language") if cached
+                    else whisper_transcribe(vocals, device, model_name, None)["language"])
+    align_model, meta = get_align_model(language, device)
+
+    n = len(line_words)
+    anchors = {int(k): float(v) for k, v in anchors.items() if 0 <= int(k) < n}
+    starts = sorted(set([0] + list(anchors)))
+    out_words = [None] * n
+    failed = 0
+    for gi, a in enumerate(starts):
+        b = starts[gi + 1] if gi + 1 < len(starts) else n
+        lo = anchors.get(a, 0.0)
+        hi = anchors[b] if b < n else dur
+        group = line_words[a:b]
+        flat = [w for lw in group for w in lw]
+        s = max(0.0, lo - 0.15) if a in anchors else lo
+        aligned = []
+        if hi - s > 0.2 * len(flat):
+            try:
+                res = whisperx.align([{"text": " ".join(flat), "start": s, "end": hi}], align_model, meta,
+                                     audio, device, return_char_alignments=False)
+                aligned = [w for seg in res["segments"] for w in seg.get("words", [])]
+            except Exception as ex:
+                print(f"  ! zarovnání řádků {a + 1}-{b} selhalo ({ex})")
+        if len(aligned) != len(flat) or not any(w.get("start") is not None for w in aligned):
+            failed += b - a
+            aligned = [{"word": w, "start": None, "end": None} for w in flat]
+        # slova bez času dopočítej mezi sousedy (normalize_segment), pak rozděl zpátky do řádků
+        filled = normalize_segment({"start": s, "end": hi,
+                                    "words": [{"word": f, "start": w.get("start"), "end": w.get("end")}
+                                              for f, w in zip(flat, aligned)]})["words"]
+        if len(filled) != len(flat):  # (prázdná slova) -> rovnoměrně
+            step = (hi - s) / max(1, len(flat))
+            filled = [{"word": f, "start": s + k * step, "end": s + (k + 1) * step} for k, f in enumerate(flat)]
+        pos = a
+        for lw in group:
+            out_words[pos] = filled[:len(lw)]
+            filled = filled[len(lw):]
+            pos += 1
+        # ukotvený řádek začíná na kotvě (zarovnání ho smí posunout jen o kousek)
+        if a in anchors and out_words[a]:
+            w0 = out_words[a][0]
+            if w0["start"] > lo + 0.3 or w0["start"] < lo - 0.15:
+                w0["start"] = lo
+                w0["end"] = max(w0["end"], lo + 0.05)
+
+    segments = []
+    for i, words in enumerate(out_words):
+        words = [{"word": w["word"], "start": round(w["start"], 3), "end": round(max(w["end"], w["start"] + 0.02), 3)}
+                 for w in words]
+        if i in anchors and words:
+            words[0]["anchor"] = True
+        segments.append({"start": words[0]["start"], "end": words[-1]["end"],
+                         "text": " ".join(w["word"] for w in words), "words": words})
+    if failed:
+        print(f"  ! {failed}/{n} řádků se nepodařilo zarovnat, časy jsou jen rozprostřené")
+    print(f"  načasováno podle {len(anchors)} ručních kotev")
+    return {"language": language, "segments": segments}
+
+
 def lyrics_source(txt: Optional[Path], lrc: Optional[Path]) -> Optional[Path]:
     """Odkud vzít text: .txt, jinak text z .lrc (prázdný soubor = jako by nebyl)."""
     for f in (txt, lrc):
@@ -1122,6 +1198,24 @@ def process(song: Song, args, device: str):
         stage(1, "demucs", "stopy už existují, přeskakuju separaci")
         stage(2, "whisper", f"používám existující text: {lyrics_json.name}")
         data = json.loads(lyrics_json.read_text(encoding="utf-8"))
+    elif args.realign:  # znovu načasovat podle ručních kotev z editoru (work/<název>/anchors.json)
+        vocals, inst = work / "vocals.wav", work / "no_vocals.wav"
+        req_file = work / "anchors.json"
+        missing = [f.name for f in (vocals, inst, req_file) if not f.exists()]
+        if missing:
+            raise RuntimeError(f"chybí {', '.join(missing)}")
+        stage(1, "demucs", "stopy už existují, přeskakuju separaci")
+        stage(2, "whisper", "časuju text podle ručních kotev (WhisperX)...")
+        req = json.loads(req_file.read_text(encoding="utf-8"))
+        old = json.loads(lyrics_json.read_text(encoding="utf-8")) if lyrics_json.exists() else {}
+        data = align_anchored(vocals, req["lines"], req["anchors"], device, args.whisper_model,
+                              args.lang or old.get("language"))
+        if lyrics_json.exists() and not old.get("manual"):  # automatické časování si schovej
+            shutil.copyfile(lyrics_json, work / "lyrics.auto.json")
+        data.update({"source": old.get("source") or "ruční úprava", "rules": old.get("rules"),
+                     "anchors": old.get("anchors"), "manual": True})
+        lyrics_json.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+        (work / "lyrics.draft.json").unlink(missing_ok=True)
     else:
         vocals, inst = separate(song.audio, work, device, args.demucs_model)
         data = transcribe(vocals, lyrics_json, device, args.whisper_model, args.lang,
@@ -1181,6 +1275,8 @@ def main():
     p.add_argument("--force", action="store_true", help="znovu přepsat text i když už existuje")
     p.add_argument("--rerender", action="store_true",
                    help="jen přegenerovat titulky a video z hotových stop a work/<název>/lyrics.json")
+    p.add_argument("--realign", action="store_true",
+                   help="znovu načasovat text podle ručních kotev z editoru (work/<název>/anchors.json)")
     p.add_argument("--progress-json", action="store_true",
                    help="vypisovat průběh jako řádky '@@{json}' (pro GUI)")
     args = p.parse_args()
