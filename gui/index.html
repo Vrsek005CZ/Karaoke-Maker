@@ -510,6 +510,15 @@
         </div>
         <span></span>
         <div class="hint" id="ytCookiesMsg"></div>
+        <span>yt-dlp</span>
+        <div class="row">
+          <span id="ytdlpVer" class="muted" style="flex:1">…</span>
+          <button class="small" id="ytdlpUpd" title="Stáhne nejnovější yt-dlp a jeho řešič výzev YouTube">⟳ Aktualizovat</button>
+          <button class="small primary" id="appRestart" style="display:none">Restartovat aplikaci</button>
+        </div>
+        <span></span>
+        <div class="hint" id="ytdlpMsg">YouTube občas změní ochranu a stahování přestane fungovat
+          (např. „Requested format is not available“) – pak stačí yt-dlp aktualizovat.</div>
 
         <div class="form-h">YouTube · nahrávání videí</div>
         <span>Kanál</span>
@@ -995,7 +1004,7 @@ function renderSettings() {
   $$("[data-set]").forEach(el => { el.value = S.settings[el.dataset.set] ?? ""; });
   $("#autoLyrics").checked = !!S.settings.auto_lyrics;
 }
-$("#btnSettings").onclick = () => { renderSettings(); renderCookies(); refreshYt(); $("#setModal").classList.add("show"); };
+$("#btnSettings").onclick = () => { renderSettings(); renderCookies(); refreshYt(); renderYtdlp(); $("#setModal").classList.add("show"); };
 $("#setClose").onclick = () => { $("#setModal").classList.remove("show"); loadSongs(); };
 $$("[data-pick]").forEach(b => b.onclick = async () => {
   const p = await api.pick_folder(b.dataset.pick);
@@ -1053,6 +1062,36 @@ $("#ytCookiesTest").onclick = async () => {
   renderCookies("zkouším…");
   const r = await api.cookies_check();
   renderCookies(r.msg, r.ok);
+};
+
+// ---------------------------------------------------------------- aktualizace yt-dlp
+
+async function renderYtdlp() {
+  const v = await api.ytdlp_versions();
+  $("#ytdlpVer").textContent = `yt-dlp ${v["yt-dlp"] || "nenainstalováno"} · řešič výzev ${v["yt-dlp-ejs"] || "nenainstalováno"}`;
+}
+$("#ytdlpUpd").onclick = async () => {
+  const r = await api.ytdlp_update();
+  const msg = $("#ytdlpMsg");
+  if (r.error) { msg.textContent = r.error; msg.style.color = "var(--red)"; return; }
+  $("#ytdlpUpd").disabled = true;
+  msg.style.color = ""; msg.textContent = "Aktualizuju… (stahuje se z internetu, chvilku to trvá)";
+};
+function onYtdlpUpd(r) {
+  $("#ytdlpUpd").disabled = false;
+  const msg = $("#ytdlpMsg");
+  if (!r.ok) { msg.style.color = "var(--red)"; msg.textContent = `Aktualizace selhala: ${r.error}${r.hint || ""}`; return; }
+  renderYtdlp();
+  const a = r.after, b = r.before;
+  if (!r.changed) { msg.style.color = "var(--green)"; msg.textContent = `Už máš nejnovější verzi (yt-dlp ${a["yt-dlp"]}) ✓`; return; }
+  msg.style.color = "var(--green)";
+  msg.textContent = `Aktualizováno: yt-dlp ${b["yt-dlp"] || "–"} → ${a["yt-dlp"]}, řešič ${b["yt-dlp-ejs"] || "–"} → ${a["yt-dlp-ejs"]}. ` +
+    `Nová verze se použije po restartu aplikace.`;
+  $("#appRestart").style.display = "";
+}
+$("#appRestart").onclick = async () => {
+  const r = await api.restart_app();
+  if (r.error) { $("#ytdlpMsg").textContent = r.error; $("#ytdlpMsg").style.color = "var(--red)"; }
 };
 
 // ---------------------------------------------------------------- YouTube: kanál
@@ -1286,6 +1325,7 @@ window.onBackend = batch => {
     else if (kind === "dl") dlProgress(data.pct, data.msg);
     else if (kind === "dl_done") onDlDone(data);
     else if (kind === "yt_conn") onYtConn(data);
+    else if (kind === "ytdlp_upd") onYtdlpUpd(data);
     else if (kind === "up") { U.uploading = true; upProgress(data); }
     else if (kind === "up_item") upItem(data);
     else if (kind === "up_done") upDone(data);

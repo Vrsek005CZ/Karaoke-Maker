@@ -588,6 +588,88 @@ class Api:
         self._push("songs_changed")
         return self.timing_load(key)
 
+    # ------------------------------------------------------------ aktualizace yt-dlp
+
+    @staticmethod
+    def ytdlp_versions():
+        import importlib.metadata as md
+        out = {}
+        for p in ("yt-dlp", "yt-dlp-ejs"):
+            try:
+                out[p] = md.version(p)
+            except md.PackageNotFoundError:
+                out[p] = None
+        return out
+
+    def ytdlp_update(self):
+        """Aktualizuje yt-dlp a jeho řešič JS výzev (YouTube často mění ochranu)."""
+        if getattr(self, "_updating", False):
+            return {"error": "Aktualizace už běží."}
+        if self._downloading:
+            return {"error": "Počkej, až doběhne stahování."}
+        exe = Path(sys.executable)
+        if exe.name.lower() == "pythonw.exe" and exe.with_name("python.exe").exists():
+            exe = exe.with_name("python.exe")
+        uv = shutil.which("uv")
+        pkgs = ["yt-dlp", "yt-dlp-ejs"]
+        cmd = ([uv, "pip", "install", "--python", str(exe), "-U", *pkgs] if uv
+               else [str(exe), "-m", "pip", "install", "-U", *pkgs])
+        self._updating = True
+
+        def run():
+            before = self.ytdlp_versions()
+            try:
+                r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                   timeout=300, creationflags=NO_WINDOW)
+                out = (r.stdout + r.stderr).strip()
+                if r.returncode != 0:
+                    hint = (" (v prostředí chybí pip i uv - nainstaluj uv: winget install astral-sh.uv)"
+                            if "No module named pip" in out else "")
+                    res = {"ok": False, "error": out.splitlines()[-1] if out else f"chyba {r.returncode}",
+                           "hint": hint}
+                else:
+                    after = self.ytdlp_versions()
+                    res = {"ok": True, "before": before, "after": after, "changed": before != after}
+                self._push("log", f"[yt-dlp] {subprocess.list2cmdline(cmd[1:] if uv else cmd)}")
+                for line in out.splitlines()[-6:]:
+                    self._push("log", f"[yt-dlp] {line}")
+            except Exception as ex:
+                res = {"ok": False, "error": str(ex), "hint": ""}
+            self._updating = False
+            self._push("ytdlp_upd", res)
+
+        threading.Thread(target=run, daemon=True).start()
+        return {"ok": True}
+
+    def restart_app(self):
+        """Spustí aplikaci znovu (např. po aktualizaci yt-dlp) a tuhle zavře."""
+        if self._proc is not None or self._upload is not None or self._downloading:
+            return {"error": "Něco ještě běží (zpracování, stahování nebo nahrávání) - počkej, až doběhne."}
+        # samostatný proces, který přežije zavření tohohle (i jeho konzole / job objektu)
+        exe = Path(sys.executable)
+        if exe.with_name("pythonw.exe").exists():
+            exe = exe.with_name("pythonw.exe")
+        args = dict(cwd=HERE, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    close_fds=True)
+        flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        try:
+            proc = subprocess.Popen([str(exe), str(HERE / "karaoke_gui.py"), *sys.argv[1:]],
+                                    creationflags=flags | getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0), **args)
+        except OSError:  # job nedovoluje "breakaway"
+            proc = subprocess.Popen([str(exe), str(HERE / "karaoke_gui.py"), *sys.argv[1:]],
+                                    creationflags=flags, **args)
+
+        def close():
+            time.sleep(0.3)
+            for w in (self._editor, self._window):
+                try:
+                    if w is not None:
+                        w.destroy()
+                except Exception:
+                    pass
+        threading.Thread(target=close, daemon=True).start()
+        return {"ok": True, "pid": proc.pid}
+
     # ------------------------------------------------------------ hledání na YouTube
 
     def yt_find(self, query: str):

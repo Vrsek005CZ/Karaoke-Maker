@@ -102,7 +102,7 @@ python karaoke.py --help                              :: všechny volby
 
 | Problém | Řešení |
 | --- | --- |
-| Stahování hlásí „Requested format is not available“ | YouTube změnil ochranu: `pip install -U yt-dlp yt-dlp-ejs` a restartuj aplikaci |
+| Stahování hlásí „Requested format is not available“ | YouTube změnil ochranu: Nastavení → YouTube · stahování → *Aktualizovat* (yt-dlp) a restartuj aplikaci |
 | „Video je věkově omezené“ | zapni přihlášení přes Chrome (viz výše), účet musí mít ověřený věk |
 | Text je načasovaný špatně / v intru | editor *Časování* → ukotvi začátek řádku (klávesa S) → *Dočasovat automaticky* |
 | „Došla denní kvóta YouTube API“ | kvóta se obnovuje v 9:00 našeho času, zbylá videa nahraj přes „Jen nenahrané“ |
