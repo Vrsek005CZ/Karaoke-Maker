@@ -1,0 +1,661 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<title>Karaoke studio</title>
+<style>
+  :root {
+    --bg: #120a24;
+    --bg2: #1b1033;
+    --card: #21153d;
+    --card2: #2a1c4b;
+    --line: #3a2a62;
+    --text: #f4f2fa;
+    --muted: #a99cc9;
+    --gold: #ffc845;
+    --gold-dim: #ffc84533;
+    --green: #6fdc8c;
+    --red: #ff6b7a;
+    --blue: #4fd8ff;
+    --radius: 12px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    font-family: "Segoe UI", system-ui, sans-serif;
+    font-size: 14px;
+    color: var(--text);
+    background: radial-gradient(1200px 600px at 10% -10%, #3b104655, transparent 60%),
+                radial-gradient(900px 500px at 110% 10%, #0e2a4755, transparent 60%),
+                var(--bg);
+    display: flex; flex-direction: column;
+    user-select: none;
+  }
+  header {
+    display: flex; align-items: center; gap: 12px;
+    padding: 14px 22px; border-bottom: 1px solid var(--line);
+  }
+  header h1 { font-size: 19px; margin: 0; font-weight: 700; letter-spacing: .3px; }
+  header h1 span { color: var(--gold); }
+  header .spacer { flex: 1; }
+  main {
+    flex: 1; min-height: 0;
+    display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 16px;
+    padding: 16px 22px 20px;
+  }
+  .col { display: flex; flex-direction: column; gap: 16px; min-height: 0; }
+  .card {
+    background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 14px 16px;
+  }
+  .card h2 {
+    font-size: 12px; text-transform: uppercase; letter-spacing: 1.2px; color: var(--muted);
+    margin: 0 0 10px; font-weight: 600; display: flex; align-items: center; gap: 8px;
+  }
+  .card h2 .spacer { flex: 1; }
+  .grow { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+
+  button {
+    font: inherit; color: var(--text); background: var(--card2);
+    border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; cursor: pointer;
+    transition: background .12s, border-color .12s, opacity .12s; white-space: nowrap;
+  }
+  button:hover:not(:disabled) { background: #362561; border-color: #574089; }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { background: var(--gold); color: #1d0f3a; border-color: var(--gold); font-weight: 700; }
+  button.primary:hover:not(:disabled) { background: #ffd56f; border-color: #ffd56f; }
+  button.danger:hover:not(:disabled) { background: #5a1f33; border-color: var(--red); }
+  button.small { padding: 3px 9px; font-size: 12.5px; border-radius: 6px; }
+  button.icon { padding: 3px 7px; min-width: 28px; }
+  input[type=text], select, textarea {
+    font: inherit; color: var(--text); background: var(--bg2);
+    border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; outline: none;
+  }
+  input[type=text]:focus, select:focus, textarea:focus { border-color: var(--gold); }
+  textarea { user-select: text; resize: none; }
+  label.check { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; color: var(--muted); }
+  input[type=checkbox] { accent-color: var(--gold); width: 15px; height: 15px; cursor: pointer; }
+  .row { display: flex; gap: 8px; align-items: center; }
+  .row > input[type=text] { flex: 1; min-width: 0; }
+  .muted { color: var(--muted); }
+  .path { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+
+  /* progress */
+  .bar { height: 8px; background: var(--bg2); border-radius: 99px; overflow: hidden; position: relative; }
+  .bar > i { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--gold); border-radius: 99px; transition: width .25s; }
+  .bar.thin { height: 5px; }
+  .bar.indet > i { width: 30% !important; animation: indet 1.3s ease-in-out infinite; }
+  @keyframes indet { 0% { left: -30%; } 100% { left: 100%; } }
+
+  /* song list */
+  .list { flex: 1; min-height: 0; overflow-y: auto; margin: 0 -8px; padding: 0 8px; }
+  .song {
+    display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 10px; align-items: center;
+    padding: 9px 10px; border-radius: 9px; border: 1px solid transparent;
+  }
+  .song:hover { background: #ffffff08; }
+  .song.sel { background: var(--gold-dim); border-color: #ffc84555; }
+  .song .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .song .chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 4px; }
+  .chip { font-size: 11.5px; padding: 1px 8px; border-radius: 99px; background: #ffffff10; color: var(--muted); }
+  .chip.ok { background: #6fdc8c22; color: var(--green); }
+  .chip.gold { background: var(--gold-dim); color: var(--gold); }
+  .chip.blue { background: #4fd8ff22; color: var(--blue); }
+  .chip.err { background: #ff6b7a22; color: var(--red); }
+  .song .acts { display: flex; gap: 5px; }
+  .empty { padding: 30px 10px; text-align: center; color: var(--muted); line-height: 1.6; }
+
+  /* job */
+  .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0 8px; }
+  .step {
+    border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; background: var(--bg2);
+    font-size: 12.5px; color: var(--muted);
+  }
+  .step b { display: block; font-size: 13px; color: var(--text); font-weight: 600; margin-bottom: 6px; }
+  .step.active { border-color: var(--gold); }
+  .step.active b { color: var(--gold); }
+  .step.done b::after { content: " ✓"; color: var(--green); }
+  .now { font-weight: 600; margin-bottom: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 20px; }
+  .log {
+    flex: 1; min-height: 80px; overflow: auto; margin: 0; padding: 10px 12px;
+    background: #0b0617; border: 1px solid var(--line); border-radius: 9px;
+    font: 12px/1.45 Consolas, "Cascadia Mono", monospace; color: #c9bfe3; white-space: pre-wrap;
+    user-select: text;
+  }
+  .log .e { color: var(--red); }
+  .log .g { color: var(--gold); }
+  .msg { font-size: 12.5px; color: var(--muted); margin-top: 6px; min-height: 17px; }
+  .msg.err { color: var(--red); }
+
+  /* modal */
+  .modal-bg {
+    position: fixed; inset: 0; background: #07031099; backdrop-filter: blur(3px);
+    display: none; align-items: center; justify-content: center; z-index: 10;
+  }
+  .modal-bg.show { display: flex; }
+  .modal {
+    background: var(--card); border: 1px solid var(--line); border-radius: 14px;
+    box-shadow: 0 20px 60px #0008; width: min(1000px, 94vw); max-height: 92vh;
+    display: flex; flex-direction: column;
+  }
+  .modal header { padding: 14px 18px; }
+  .modal header h3 { margin: 0; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .modal .body { padding: 14px 18px; overflow: auto; min-height: 0; }
+  .modal footer { padding: 12px 18px; border-top: 1px solid var(--line); display: flex; gap: 8px; align-items: center; }
+  .lyr { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 14px; height: 62vh; }
+  .results { overflow-y: auto; display: flex; flex-direction: column; gap: 6px; margin-top: 8px; flex: 1; min-height: 0; }
+  .res {
+    padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; cursor: pointer; background: var(--bg2);
+  }
+  .res:hover { border-color: #574089; }
+  .res.sel { border-color: var(--gold); background: var(--gold-dim); }
+  .res .t { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .res .s { font-size: 12px; color: var(--muted); margin-top: 3px; display: flex; gap: 6px; flex-wrap: wrap; }
+  .hint { font-size: 12px; color: var(--muted); line-height: 1.5; }
+  .hint code { background: #ffffff12; padding: 0 4px; border-radius: 4px; color: var(--text); }
+  .form { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 10px 14px; align-items: center; width: min(640px, 90vw); }
+  .form .row .path { flex: 1; direction: ltr; }
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-thumb { background: #3a2a62; border-radius: 99px; border: 2px solid transparent; background-clip: padding-box; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>🎤 Karaoke <span>studio</span></h1>
+  <div class="spacer"></div>
+  <button id="btnSettings">⚙ Nastavení</button>
+</header>
+
+<main>
+  <div class="col">
+    <section class="card">
+      <h2>Přidat písničku</h2>
+      <div class="row">
+        <input type="text" id="url" placeholder="Odkaz na YouTube / Spotify (skladba, album, playlist) nebo název písničky">
+        <button class="primary" id="btnDownload">⬇ Stáhnout</button>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <label class="check"><input type="checkbox" id="autoLyrics"> po stažení rovnou dohledat text</label>
+        <div class="spacer" style="flex:1"></div>
+        <button id="btnAddFiles">+ Soubory…</button>
+        <button id="btnAddFolder">+ Složka…</button>
+      </div>
+      <div id="dlBox" style="display:none; margin-top:10px">
+        <div class="bar thin" id="dlBar"><i></i></div>
+        <div class="msg" id="dlMsg"></div>
+      </div>
+    </section>
+
+    <section class="card grow">
+      <h2>
+        Písničky <span id="count" class="muted" style="text-transform:none; letter-spacing:0"></span>
+        <span class="spacer"></span>
+        <button class="small" id="btnSelNoVideo">Vybrat bez videa</button>
+        <button class="small" id="btnSelAll">Vybrat vše</button>
+        <button class="small" id="btnSelNone">Zrušit výběr</button>
+        <button class="small icon" id="btnRefresh" title="Obnovit">⟳</button>
+      </h2>
+      <div class="path" id="inputPath" style="margin:-4px 0 8px"></div>
+      <div class="list" id="songs"></div>
+    </section>
+  </div>
+
+  <div class="col">
+    <section class="card">
+      <h2>Zpracování</h2>
+      <div class="row" style="flex-wrap:wrap; gap:6px 16px">
+        <label class="check" title="Přeskočí separaci i přepis, jen znovu vytvoří titulky a video z work/&lt;název&gt;/lyrics.json">
+          <input type="checkbox" id="optRerender"> jen přerenderovat video</label>
+        <label class="check" title="Znovu přepíše / načasuje text, i když už existuje (ruční úpravy se ztratí)">
+          <input type="checkbox" id="optForce"> znovu načasovat text</label>
+      </div>
+      <div class="row" style="margin-top:12px">
+        <button class="primary" id="btnStart" style="flex:1">▶ Spustit vybrané</button>
+        <button class="danger" id="btnCancel" disabled>■ Zrušit</button>
+      </div>
+      <div style="margin-top:14px">
+        <div class="now" id="now"><span class="muted">Nic neběží</span></div>
+        <div class="bar" id="totalBar"><i></i></div>
+        <div class="steps">
+          <div class="step" data-stage="demucs"><b>1 · Separace</b><div class="bar thin"><i></i></div></div>
+          <div class="step" data-stage="whisper"><b>2 · Text</b><div class="bar thin"><i></i></div></div>
+          <div class="step" data-stage="render"><b>3 · Video</b><div class="bar thin"><i></i></div></div>
+        </div>
+        <div class="msg" id="jobMsg"></div>
+      </div>
+    </section>
+
+    <section class="card grow">
+      <h2>Log <span class="spacer"></span><button class="small" id="btnClearLog">Vymazat</button></h2>
+      <pre class="log" id="log"></pre>
+    </section>
+  </div>
+</main>
+
+<!-- texty -->
+<div class="modal-bg" id="lyrModal">
+  <div class="modal">
+    <header><h3 id="lyrTitle">Text</h3></header>
+    <div class="body">
+      <div class="lyr">
+        <div style="display:flex; flex-direction:column; min-height:0">
+          <div class="row">
+            <input type="text" id="lyrQuery" placeholder="Interpret a název">
+            <button id="lyrSearch">Hledat</button>
+          </div>
+          <div class="msg" id="lyrMsg"></div>
+          <div class="results" id="lyrResults"></div>
+        </div>
+        <div style="display:flex; flex-direction:column; gap:8px; min-height:0">
+          <textarea id="lyrText" style="flex:1" spellcheck="false"
+            placeholder="Sem vlož text písničky - jeden řádek = jeden řádek karaoke. Bez textu se použije přepis z Whisperu."></textarea>
+          <div class="hint">
+            Refrén vypiš tolikrát, kolikrát zazní. <code>[cokoliv v hranatých]</code> se ignoruje,
+            <code>[Verse: Jméno]</code> obarví řádky podle interpreta, <code>(výkřiky)</code> budou menší.
+          </div>
+          <div class="row">
+            <label class="check" id="lyrUseLrcLbl"><input type="checkbox" id="lyrUseLrc">
+              použít časy řádků (.lrc) - přesnější časování</label>
+          </div>
+        </div>
+      </div>
+    </div>
+    <footer>
+      <span class="path" id="lyrPath" style="flex:1; direction:ltr"></span>
+      <button id="lyrCancel">Zavřít</button>
+      <button class="primary" id="lyrSave">Uložit text</button>
+    </footer>
+  </div>
+</div>
+
+<!-- nastavení -->
+<div class="modal-bg" id="setModal">
+  <div class="modal" style="width:auto">
+    <header><h3>Nastavení</h3></header>
+    <div class="body">
+      <div class="form">
+        <span>Vstupní složka</span>
+        <div class="row"><span class="path" data-path="input"></span><button class="small" data-pick="input">Změnit…</button></div>
+        <span>Výstup (videa)</span>
+        <div class="row"><span class="path" data-path="output"></span><button class="small" data-pick="output">Změnit…</button></div>
+        <span>Pracovní složka</span>
+        <div class="row"><span class="path" data-path="work"></span><button class="small" data-pick="work">Změnit…</button></div>
+        <span>Jazyk zpěvu</span>
+        <select data-set="lang">
+          <option value="">automaticky</option><option value="cs">čeština</option><option value="sk">slovenština</option>
+          <option value="en">angličtina</option><option value="de">němčina</option><option value="pl">polština</option>
+          <option value="es">španělština</option><option value="fr">francouzština</option><option value="it">italština</option>
+          <option value="ru">ruština</option>
+        </select>
+        <span>Model Whisperu</span>
+        <select data-set="whisper_model">
+          <option value="large-v3">large-v3 (nejpřesnější)</option><option value="large-v3-turbo">large-v3-turbo (rychlejší)</option>
+          <option value="medium">medium</option><option value="small">small</option>
+        </select>
+        <span>Model Demucsu</span>
+        <select data-set="demucs_model">
+          <option value="htdemucs_ft">htdemucs_ft (lepší, pomalejší)</option><option value="htdemucs">htdemucs (rychlejší)</option>
+        </select>
+        <span>Výpočet na</span>
+        <select data-set="device">
+          <option value="auto">automaticky</option><option value="cuda">grafické kartě (CUDA)</option><option value="cpu">procesoru</option>
+        </select>
+        <span>Rozlišení videa</span>
+        <select data-set="res">
+          <option value="1920x1080">1920 × 1080 (Full HD)</option><option value="1280x720">1280 × 720 (HD)</option>
+          <option value="2560x1440">2560 × 1440</option><option value="3840x2160">3840 × 2160 (4K)</option>
+        </select>
+      </div>
+    </div>
+    <footer><span style="flex:1"></span><button class="primary" id="setClose">Hotovo</button></footer>
+  </div>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmtTime = s => s ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}` : "?";
+let api;
+
+const S = {
+  songs: [], selected: new Set(), settings: {},
+  running: false, downloading: false,
+  status: {},          // název -> {cls, text}
+  job: { i: 0, total: 0, name: "", stage: null, pct: null },
+};
+
+// ---------------------------------------------------------------- písničky
+
+async function loadSongs() {
+  S.songs = await api.get_songs();
+  const keys = new Set(S.songs.map(s => s.key));
+  for (const k of [...S.selected]) if (!keys.has(k)) S.selected.delete(k);
+  renderSongs();
+}
+
+function renderSongs() {
+  const box = $("#songs");
+  $("#count").textContent = S.songs.length ? `(${S.songs.length}, vybráno ${S.selected.size})` : "";
+  $("#inputPath").textContent = S.settings.input || "";
+  $("#inputPath").title = S.settings.input || "";
+  if (!S.songs.length) {
+    box.innerHTML = `<div class="empty">Ve vstupní složce zatím nic není.<br>
+      Stáhni písničku z YouTube / Spotify nahoře, nebo přidej soubory.</div>`;
+    updateButtons();
+    return;
+  }
+  box.innerHTML = S.songs.map((s, idx) => {
+    const st = S.status[s.name];
+    const chips = [];
+    if (st) chips.push(`<span class="chip ${st.cls}">${esc(st.text)}</span>`);
+    if (s.txt) chips.push(`<span class="chip ok" title="${esc(s.txt)}">text ✓</span>`);
+    else if (s.lrc) chips.push(`<span class="chip ok">text z .lrc ✓</span>`);
+    else chips.push(`<span class="chip" title="Text se přepíše Whisperem - méně přesné">bez textu</span>`);
+    if (s.lrc) chips.push(`<span class="chip blue" title="${esc(s.lrc)}">časy řádků</span>`);
+    if (s.cover) chips.push(`<span class="chip">obal</span>`);
+    if (s.stems) chips.push(`<span class="chip" title="Zpěv a hudba už jsou oddělené">stopy ✓</span>`);
+    if (s.manual) chips.push(`<span class="chip gold">ručně načasováno</span>`);
+    if (s.video) chips.push(`<span class="chip gold">video ✓</span>`);
+    if (s.extra) chips.push(`<span class="chip" title="${esc(s.audio)}">mimo vstupní složku</span>`);
+    return `<div class="song ${S.selected.has(s.key) ? "sel" : ""}" data-idx="${idx}">
+      <input type="checkbox" ${S.selected.has(s.key) ? "checked" : ""} data-act="sel">
+      <div style="min-width:0" data-act="sel-row">
+        <div class="name" title="${esc(s.name)}">${esc(s.name)}</div>
+        <div class="chips">${chips.join("")}</div>
+      </div>
+      <div class="acts">
+        <button class="small" data-act="lyrics" title="Dohledat / upravit text">Text</button>
+        <button class="small icon" data-act="play" title="Přehrát video" ${s.video ? "" : "disabled"}>▶</button>
+        <button class="small icon" data-act="folder" title="Ukázat ve složce">📂</button>
+        ${s.extra ? `<button class="small icon danger" data-act="remove" title="Odebrat ze seznamu">✕</button>` : ""}
+      </div>
+    </div>`;
+  }).join("");
+  updateButtons();
+}
+
+$("#songs").addEventListener("click", async e => {
+  const row = e.target.closest(".song");
+  if (!row) return;
+  const s = S.songs[+row.dataset.idx];
+  const act = e.target.closest("[data-act]")?.dataset.act;
+  if (act === "sel" || act === "sel-row") {
+    S.selected.has(s.key) ? S.selected.delete(s.key) : S.selected.add(s.key);
+    renderSongs();
+  } else if (act === "lyrics") openLyrics(s);
+  else if (act === "play") api.open_path(s.video);
+  else if (act === "folder") api.show_in_folder(s.video || s.audio);
+  else if (act === "remove") { S.selected.delete(s.key); S.songs = await api.remove_extra(s.key); renderSongs(); }
+});
+
+$("#btnSelAll").onclick = () => { S.songs.forEach(s => S.selected.add(s.key)); renderSongs(); };
+$("#btnSelNone").onclick = () => { S.selected.clear(); renderSongs(); };
+$("#btnSelNoVideo").onclick = () => { S.selected = new Set(S.songs.filter(s => !s.video).map(s => s.key)); renderSongs(); };
+$("#btnRefresh").onclick = loadSongs;
+$("#btnAddFiles").onclick = async () => { S.songs = await api.add_files(); renderSongs(); };
+$("#btnAddFolder").onclick = async () => { S.songs = await api.add_folder(); renderSongs(); };
+window.addEventListener("focus", () => { if (api && !S.running) loadSongs(); });
+
+function updateButtons() {
+  $("#btnStart").disabled = S.running || !S.selected.size;
+  $("#btnStart").textContent = S.selected.size > 1 ? `▶ Spustit vybrané (${S.selected.size})` : "▶ Spustit vybrané";
+  $("#btnCancel").disabled = !S.running;
+  $("#btnDownload").disabled = S.downloading;
+}
+
+// ---------------------------------------------------------------- zpracování
+
+const STAGES = ["demucs", "whisper", "render"];
+const WEIGHT = { demucs: 0.4, whisper: 0.25, render: 0.35 };
+
+$("#btnStart").onclick = async () => {
+  const keys = S.songs.filter(s => S.selected.has(s.key)).map(s => s.key);
+  const res = await api.start(keys, { rerender: $("#optRerender").checked, force: $("#optForce").checked });
+  if (res.error) return jobMsg(res.error, true);
+  S.running = true;
+  S.status = {};
+  for (const s of S.songs) if (S.selected.has(s.key)) S.status[s.name] = { cls: "", text: "čeká" };
+  S.job = { i: 0, total: keys.length, name: "", stage: null, pct: null };
+  jobMsg("");
+  renderSongs(); renderJob();
+};
+$("#btnCancel").onclick = () => api.cancel();
+
+function jobMsg(text, err) { $("#jobMsg").textContent = text; $("#jobMsg").classList.toggle("err", !!err); }
+
+function renderJob() {
+  const j = S.job;
+  const stIdx = STAGES.indexOf(j.stage);
+  $$(".step").forEach((el, k) => {
+    el.classList.toggle("active", S.running && k === stIdx);
+    el.classList.toggle("done", S.running && stIdx > k);
+    const bar = el.querySelector(".bar");
+    const indet = S.running && k === stIdx && j.pct == null && j.stage === "whisper";
+    bar.classList.toggle("indet", indet);
+    bar.firstElementChild.style.width = !S.running || k > stIdx ? "0%" : k < stIdx ? "100%" : `${j.pct ?? 0}%`;
+  });
+  let frac = 0;
+  for (const st of STAGES.slice(0, Math.max(stIdx, 0))) frac += WEIGHT[st];
+  if (stIdx >= 0) frac += WEIGHT[j.stage] * ((j.pct ?? (j.stage === "whisper" ? 50 : 0)) / 100);
+  const total = j.total ? ((Math.max(j.i, 1) - 1) + frac) / j.total * 100 : 0;
+  $("#totalBar").firstElementChild.style.width = S.running ? `${total}%` : (j.finished ? "100%" : "0%");
+  $("#now").innerHTML = S.running && j.name
+    ? `<span class="muted">${j.i}/${j.total}</span> ${esc(j.name)}`
+    : S.running ? `<span class="muted">Spouštím… (načítání modelů chvíli trvá)</span>`
+    : `<span class="muted">${j.finished ? esc(j.finished) : "Nic neběží"}</span>`;
+}
+
+function onJob(ev) {
+  const j = S.job;
+  switch (ev.ev) {
+    case "start": j.total = ev.total; break;
+    case "song":
+      Object.assign(j, { i: ev.i, total: ev.total, name: ev.name, stage: null, pct: null });
+      S.status[ev.name] = { cls: "gold", text: "zpracovává se…" };
+      renderSongs(); break;
+    case "stage": j.stage = ev.stage; j.pct = ev.stage === "whisper" ? null : 0; break;
+    case "pct": j.pct = ev.pct; break;
+    case "done":
+      S.status[ev.name] = { cls: "ok", text: "hotovo" };
+      log(`✓ ${ev.name}`, "g"); loadSongs(); break;
+    case "error":
+      S.status[ev.name] = { cls: "err", text: "chyba" };
+      jobMsg(`${ev.name}: ${ev.msg}`, true); renderSongs(); break;
+    case "fatal": jobMsg(ev.msg, true); break;
+    case "finished":
+      j.finished = ev.failed.length ? `Hotovo, nepovedlo se: ${ev.failed.length}` : "Vše hotovo ✓";
+      break;
+  }
+  renderJob();
+}
+
+function onExit(code) {
+  S.running = false;
+  if (!S.job.finished) {
+    S.job.finished = code === 0 ? "Hotovo" : "Zastaveno";
+    for (const [n, st] of Object.entries(S.status))
+      if (st.text === "čeká" || st.text === "zpracovává se…") delete S.status[n];
+  }
+  renderJob(); loadSongs();
+}
+
+// ---------------------------------------------------------------- log
+
+function log(line, cls) {
+  const el = $("#log");
+  const stick = el.scrollTop + el.clientHeight >= el.scrollHeight - 30;
+  const span = document.createElement("span");
+  if (!cls && /CHYBA|Error|Traceback|!\s/.test(line)) cls = "e";
+  if (cls) span.className = cls;
+  span.textContent = line + "\n";
+  el.appendChild(span);
+  while (el.childNodes.length > 3000) el.removeChild(el.firstChild);
+  if (stick) el.scrollTop = el.scrollHeight;
+}
+$("#btnClearLog").onclick = () => { $("#log").innerHTML = ""; };
+
+// ---------------------------------------------------------------- stahování
+
+async function startDownload() {
+  const url = $("#url").value.trim();
+  const res = await api.download(url);
+  if (res.error) return dlMsg(res.error, true);
+  S.downloading = true; updateButtons();
+  $("#dlBox").style.display = "";
+  dlProgress(null, "začínám…");
+}
+$("#btnDownload").onclick = startDownload;
+$("#url").addEventListener("keydown", e => { if (e.key === "Enter") startDownload(); });
+$("#autoLyrics").onchange = e => api.save_settings({ auto_lyrics: e.target.checked });
+
+function dlMsg(text, err) {
+  $("#dlBox").style.display = "";
+  $("#dlMsg").textContent = text; $("#dlMsg").classList.toggle("err", !!err);
+}
+function dlProgress(pct, msg) {
+  const bar = $("#dlBar");
+  bar.classList.toggle("indet", pct == null);
+  bar.firstElementChild.style.width = `${pct ?? 0}%`;
+  if (msg) dlMsg(msg);
+}
+function onDlDone(r) {
+  S.downloading = false; updateButtons();
+  dlProgress(r.ok ? 100 : 0);
+  if (r.ok) {
+    dlMsg(r.names.length ? `Staženo: ${r.names.join(", ")}` : "Nic se nestáhlo.");
+    $("#url").value = "";
+    loadSongs().then(() => {
+      // nové písničky rovnou vyber
+      for (const s of S.songs) if (r.names.includes(s.name)) S.selected.add(s.key);
+      renderSongs();
+    });
+  } else dlMsg(r.error, true);
+}
+
+// ---------------------------------------------------------------- texty
+
+const L = { song: null, info: null, items: [], lrc: "" };
+
+async function openLyrics(song) {
+  L.song = song; L.items = []; L.lrc = "";
+  $("#lyrTitle").textContent = `Text · ${song.name}`;
+  $("#lyrResults").innerHTML = "";
+  $("#lyrText").value = "";
+  lyrMsg("načítám…");
+  $("#lyrModal").classList.add("show");
+  const info = await api.lyrics_load(song.key);
+  if (info.error) return lyrMsg(info.error, true);
+  L.info = info;
+  L.lrc = info.lrc || "";
+  $("#lyrText").value = info.text || stripLrc(info.lrc);
+  setLrc(!!L.lrc);
+  $("#lyrPath").textContent = info.txt_path; $("#lyrPath").title = info.txt_path;
+  $("#lyrQuery").value = [info.artist, info.title].filter(Boolean).join(" ");
+  searchLyrics(info.artist, info.title);
+}
+
+function stripLrc(t) { return (t || "").split("\n").map(l => l.replace(/^\s*(\[[^\]]*\]\s*)+/, "")).filter(Boolean).join("\n"); }
+
+function setLrc(on) {
+  const cb = $("#lyrUseLrc");
+  cb.disabled = !L.lrc;
+  cb.checked = on && !!L.lrc;
+  $("#lyrUseLrcLbl").style.opacity = L.lrc ? 1 : .45;
+  $("#lyrUseLrcLbl").title = L.lrc ? "" : "Vybraný text nemá časy řádků";
+}
+
+function lyrMsg(text, err) { $("#lyrMsg").textContent = text; $("#lyrMsg").classList.toggle("err", !!err); }
+
+async function searchLyrics(artist, title) {
+  const q = $("#lyrQuery").value.trim();
+  lyrMsg("hledám na LRCLIB…");
+  $("#lyrResults").innerHTML = "";
+  const res = await api.lyrics_search(q, artist || "", title || "");
+  if (res.error) return lyrMsg(res.error, true);
+  L.items = res.items;
+  lyrMsg(L.items.length ? `Nalezeno ${L.items.length} – klikni na výsledek pro náhled.` : "Nic nenalezeno. Zkus jiný dotaz, nebo vlož text ručně.");
+  const dur = L.info?.duration || 0;
+  $("#lyrResults").innerHTML = L.items.map((it, k) => {
+    const diff = dur && it.duration ? Math.abs(it.duration - dur) : null;
+    const durChip = diff == null ? `<span>${fmtTime(it.duration)}</span>`
+      : diff <= 3 ? `<span class="chip ok">${fmtTime(it.duration)} · délka sedí</span>`
+      : `<span class="chip" title="Tvoje nahrávka: ${fmtTime(dur)}">${fmtTime(it.duration)} · jiná délka</span>`;
+    return `<div class="res" data-k="${k}">
+      <div class="t">${esc(it.artist)} – ${esc(it.title)}</div>
+      <div class="s">${it.lrc ? `<span class="chip blue">časy řádků</span>` : ""}
+        ${it.instrumental ? `<span class="chip">instrumentálka</span>` : ""}${durChip}
+        <span>${esc(it.album)}</span></div>
+    </div>`;
+  }).join("");
+}
+
+$("#lyrResults").addEventListener("click", e => {
+  const el = e.target.closest(".res");
+  if (!el) return;
+  const it = L.items[+el.dataset.k];
+  $$(".res").forEach(x => x.classList.toggle("sel", x === el));
+  $("#lyrText").value = it.plain;
+  L.lrc = it.lrc;
+  const dur = L.info?.duration || 0;
+  // časy z jiné verze (jiná délka) by spíš škodily - jen nabídnout
+  setLrc(!!it.lrc && (!dur || !it.duration || Math.abs(it.duration - dur) <= 3));
+});
+
+$("#lyrSearch").onclick = () => searchLyrics();
+$("#lyrQuery").addEventListener("keydown", e => { if (e.key === "Enter") searchLyrics(); });
+$("#lyrCancel").onclick = () => $("#lyrModal").classList.remove("show");
+$("#lyrSave").onclick = async () => {
+  const res = await api.lyrics_save(L.song.key, $("#lyrText").value, $("#lyrUseLrc").checked ? L.lrc : "");
+  if (res.error) return lyrMsg(res.error, true);
+  $("#lyrModal").classList.remove("show");
+  log(`Text uložen: ${res.path}`, "g");
+  loadSongs();
+};
+
+// ---------------------------------------------------------------- nastavení
+
+function renderSettings() {
+  $$("[data-path]").forEach(el => { el.textContent = S.settings[el.dataset.path]; el.title = el.textContent; });
+  $$("[data-set]").forEach(el => { el.value = S.settings[el.dataset.set] ?? ""; });
+  $("#autoLyrics").checked = !!S.settings.auto_lyrics;
+}
+$("#btnSettings").onclick = () => { renderSettings(); $("#setModal").classList.add("show"); };
+$("#setClose").onclick = () => { $("#setModal").classList.remove("show"); loadSongs(); };
+$$("[data-pick]").forEach(b => b.onclick = async () => {
+  const p = await api.pick_folder(b.dataset.pick);
+  if (p) { S.settings[b.dataset.pick] = p; renderSettings(); }
+});
+$$("[data-set]").forEach(el => el.onchange = async () => {
+  S.settings = await api.save_settings({ [el.dataset.set]: el.value });
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") $$(".modal-bg").forEach(m => m.classList.remove("show"));
+});
+
+// ---------------------------------------------------------------- backend -> stránka
+
+window.onBackend = batch => {
+  let job = false;
+  for (const [kind, data] of batch) {
+    if (kind === "log") log(data);
+    else if (kind === "job") { onJob(data); job = true; }
+    else if (kind === "exit") onExit(data.code);
+    else if (kind === "dl") dlProgress(data.pct, data.msg);
+    else if (kind === "dl_done") onDlDone(data);
+  }
+};
+
+window.addEventListener("pywebviewready", async () => {
+  api = window.pywebview.api;
+  S.settings = await api.get_settings();
+  renderSettings();
+  const st = await api.is_running();
+  S.running = st.running; S.downloading = st.downloading;
+  await loadSongs();
+  renderJob();
+});
+</script>
+</body>
+</html>

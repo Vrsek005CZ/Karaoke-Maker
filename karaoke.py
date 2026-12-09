@@ -11,6 +11,8 @@ Použití:
   python karaoke.py pisnicka.mp3
   python karaoke.py slozka_s_pisnickami/ -o karaoke/ --lang cs
   python karaoke.py in -o out --lang cs --only "6 Shots"     (jen vybrané)
+  python karaoke.py in -o out --rerender     (jen nové titulky + video, bez Demucsu/Whisperu)
+  python karaoke_gui.py                      (grafické rozhraní)
 
 Vstup: buď samostatné soubory (<název>.mp3 + volitelně <název>.txt a
 <název>.jpg/.png jako obal), nebo podsložka <název>/ s audiem, textem a
@@ -34,9 +36,16 @@ Do výstupní složky (-o) jdou jen hotová videa; vše ostatní do pracovní sl
   work/<název>/vocals.wav, no_vocals.wav (= instrumentálka), lyrics.json,
   karaoke.ass, karaoke.lrc, přepis z Whisperu, obal, pozadí...
 
+Časy řádků: položíš-li vedle písničky i <název>.lrc (synchronizovaný text,
+např. z LRCLIB), použijí se jeho časy řádků jako pevné body a WhisperX
+dopočítá jen slova uvnitř řádku - pomáhá u rapu a hlasitých mixů. Když
+chybí .txt, vezme se text přímo z .lrc. Pokud .lrc nesedí na nahrávku
+(jiná verze), automaticky se ignoruje.
+
 Oprava textu: uprav work/<název>/lyrics.json (pole "word")
 a spusť skript znovu - separaci i přepis přeskočí a jen přegeneruje video.
-(Pokud upravíš .txt, časování se přepočítá automaticky.)
+(Pokud upravíš .txt, časování se přepočítá automaticky - ledaže má
+lyrics.json "manual": true, tj. byl ručně upraven; pak jen --force.)
 """
 
 import argparse
@@ -45,14 +54,85 @@ import json
 import math
 import re
 import shutil
+import statistics
 import subprocess
 import sys
 import unicodedata
+from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
 AUDIO_EXT = {".mp3", ".wav", ".flac", ".m4a", ".ogg", ".opus", ".aac", ".wma"}
+
+
+# ---------------------------------------------------------------- průběh
+
+PROGRESS_JSON = False  # --progress-json: strojově čitelné řádky "@@{...}" pro GUI
+_pct_last = [None]
+
+
+def emit(ev: str, **kw):
+    """Událost pro GUI (jen s --progress-json)."""
+    if PROGRESS_JSON:
+        print("@@" + json.dumps({"ev": ev, **kw}, ensure_ascii=False), flush=True)
+
+
+def stage(step: int, name: str, msg: str):
+    print(f"  [{step}/3] {msg}", flush=True)
+    _pct_last[0] = None
+    emit("stage", step=step, stage=name)
+
+
+def progress(pct: float):
+    """Průběh aktuálního kroku v %. V terminálu přepisuje jeden řádek."""
+    pct = max(0.0, min(100.0, pct))
+    if _pct_last[0] is not None and int(pct) == int(_pct_last[0]):
+        return
+    _pct_last[0] = pct
+    if PROGRESS_JSON:
+        emit("pct", pct=round(pct, 1))
+    else:
+        print(f"\r        {pct:3.0f} %", end="", flush=True)
+
+
+def progress_end():
+    if _pct_last[0] is not None and not PROGRESS_JSON:
+        print(flush=True)
+    _pct_last[0] = None
+
+
+def run_progress(cmd, on_line, cwd=None):
+    """
+    Spustí příkaz a každý řádek jeho výstupu (stdout i stderr, oddělené \\r
+    i \\n) předá on_line(řádek) -> True, pokud šlo o průběh (nevypisuje se).
+    Ostatní řádky vypíše. Při chybě vyhodí výjimku s posledními řádky výstupu.
+    """
+    proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            stdin=subprocess.DEVNULL)
+    tail, buf = deque(maxlen=15), b""
+
+    def handle(raw: bytes):
+        s = raw.decode("utf-8", errors="replace").strip()
+        if s and not on_line(s):
+            tail.append(s)
+            print(f"    {s}", flush=True)
+
+    while True:
+        chunk = proc.stdout.read1(4096)
+        if not chunk:
+            break
+        buf += chunk
+        parts = re.split(rb"[\r\n]", buf)
+        buf = parts.pop()
+        for raw in parts:
+            handle(raw)
+    if buf:
+        handle(buf)
+    code = proc.wait()
+    progress_end()
+    if code != 0:
+        raise RuntimeError(f"{Path(cmd[0]).name} skončil s chybou {code}: " + " | ".join(tail))
 
 
 # ---------------------------------------------------------------- utils
@@ -91,15 +171,29 @@ def ass_escape(s: str) -> str:
 def separate(song: Path, song_dir: Path, device: str, model: str):
     vocals, inst = song_dir / "vocals.wav", song_dir / "no_vocals.wav"
     if vocals.exists() and inst.exists():
-        print("  [1/3] stopy už existují, přeskakuju separaci")
+        stage(1, "demucs", "stopy už existují, přeskakuju separaci")
         return vocals, inst
-    print("  [1/3] odděluju zpěv od hudby (Demucs)...")
+    stage(1, "demucs", "odděluju zpěv od hudby (Demucs)...")
     tmp = song_dir / "_demucs"  # Demucs si vždy přidá podsložky <model>/<písnička>
-    subprocess.run(
-        [sys.executable, "-m", "demucs", "--two-stems=vocals", "-n", model,
-         "-d", device, "-o", str(tmp), str(song)],
-        check=True,
-    )
+
+    # u "bag of models" (htdemucs_ft = 4 modely) běží progress bar víckrát za sebou
+    state = {"bars": 4 if model.endswith("_ft") or model.startswith("mdx") else 1,
+             "done": 0, "last": 0}
+
+    def on_line(s):
+        m = re.match(r"\s*(\d+)%\|", s)
+        if not m:
+            return False
+        pct = int(m.group(1))
+        if pct < state["last"]:  # začal další model
+            state["done"] += 1
+            state["bars"] = max(state["bars"], state["done"] + 1)
+        state["last"] = pct
+        progress((state["done"] + pct / 100) / state["bars"] * 100)
+        return True
+
+    run_progress([sys.executable, "-m", "demucs", "--two-stems=vocals", "-n", model,
+                  "-d", device, "-o", str(tmp), str(song)], on_line)
     for f in (vocals, inst):
         found = next(tmp.rglob(f.name), None)
         if found is None:
@@ -214,19 +308,31 @@ _SECTION_RE = re.compile(
 
 TXT_RULES = 2  # zvýšit při změně pravidel čtení .txt -> přepočítá se časování
 
+# značky z .lrc: časy [01:23.45] a metadata [ar:Interpret] - nejsou to interpreti
+_LRC_TIME_RE = re.compile(r"\d+:\d+(?:[.:]\d+)?")
+_LRC_META_RE = re.compile(r"(?i)(ar|ti|al|au|by|re|ve|length|offset|lang|#)\s*:.*")
+
+
+def read_text_file(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError:
+        return path.read_text(encoding="cp1250")
+
 
 def parse_lyrics_txt(path: Path) -> list:
     """
     -> [(řádek, interpret nebo None)]. Text v [hranatých závorkách] se zahodí,
     ale ze značek typu [Verse 1: Řezník] se pozná, kdo rapuje další řádky.
+    Funguje i na .lrc (časy a metadata se zahodí).
     """
-    try:
-        raw = path.read_text(encoding="utf-8-sig")
-    except UnicodeDecodeError:
-        raw = path.read_text(encoding="cp1250")
+    raw = read_text_file(path)
     out, singer = [], None
     for s in raw.splitlines():
         for tag in re.findall(r"\[([^\]]*)\]", s):
+            tag = tag.strip()
+            if _LRC_TIME_RE.fullmatch(tag) or _LRC_META_RE.fullmatch(tag):
+                continue
             singer = tag.split(":", 1)[1].strip() or None if ":" in tag else None
         s = re.sub(r"\[[^\]]*\]?", " ", s)  # cokoliv v [hranatých závorkách] pryč
         s = re.sub(r"\s+", " ", s).strip()
@@ -246,8 +352,11 @@ def norm_word(w: str) -> str:
     return re.sub(r"[^\w]", "", w)
 
 
-def map_times(user_words: list, whisper_words: list, t0: float, t1: float) -> list:
-    """Každému slovu z .txt přiřadí přibližný čas podle shodných slov z Whisperu."""
+def map_times(user_words: list, whisper_words: list, t0: float, t1: float, matched=None) -> list:
+    """
+    Každému slovu z .txt přiřadí přibližný čas podle shodných slov z Whisperu.
+    Do seznamu matched (pokud je dán) zapíše, která slova se opravdu spárovala.
+    """
     a = [norm_word(w["word"]) or f"\0a{i}" for i, w in enumerate(whisper_words)]
     b = [norm_word(u) or f"\0b{i}" for i, u in enumerate(user_words)]
     times = [None] * len(b)
@@ -256,6 +365,8 @@ def map_times(user_words: list, whisper_words: list, t0: float, t1: float) -> li
         for k in range(blk.size):
             w = whisper_words[blk.a + k]
             times[blk.b + k] = (w["start"], w["end"])
+    if matched is not None:
+        matched[:] = [t is not None for t in times]
 
     # nespárovaná slova rozprostři mezi sousední spárovaná
     n, i = len(b), 0
@@ -284,7 +395,55 @@ def map_times(user_words: list, whisper_words: list, t0: float, t1: float) -> li
     return times
 
 
-def align_txt(vocals: Path, txt: Path, device: str, model_name: str, lang, force=False) -> dict:
+def parse_lrc(path: Path) -> list:
+    """Synchronizovaný text .lrc -> [(čas v s, text)] seřazené podle času."""
+    out = []
+    for s in read_text_file(path).splitlines():
+        stamps = re.findall(r"\[(\d+):(\d+(?:[.:]\d+)?)\]", s)
+        if not stamps:
+            continue
+        text = re.sub(r"\s+", " ", re.sub(r"\[[^\]]*\]", " ", s)).strip()
+        for m, sec in stamps:
+            out.append((int(m) * 60 + float(sec.replace(":", ".")), text))
+    out.sort(key=lambda x: x[0])
+    return out
+
+
+def norm_line(s: str) -> str:
+    return " ".join(n for n in (norm_word(w) for w in s.split()) if n)
+
+
+def lrc_anchors(lines: list, lrc: Path) -> list:
+    """
+    Řádkům textu přiřadí (začátek, konec) podle stejných (nebo hodně podobných)
+    řádků v .lrc; konec = začátek dalšího řádku .lrc, nejvýš rozumná délka.
+    Nespárované řádky -> None.
+    """
+    entries = parse_lrc(lrc)
+    texts = [(k, norm_line(t)) for k, (_, t) in enumerate(entries) if norm_line(t)]
+    a = [n for _, n in texts]
+    b = [norm_line(ln) for ln in lines]
+    pairs = []
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if tag == "equal":
+            pairs += zip(range(i1, i2), range(j1, j2))
+        elif tag == "replace":  # upravené řádky: spáruj po pořadí, jen když jsou hodně podobné
+            pairs += [(i, j) for i, j in zip(range(i1, i2), range(j1, j2))
+                      if difflib.SequenceMatcher(None, a[i], b[j]).ratio() >= 0.6]
+
+    res = [None] * len(lines)
+    for i, j in pairs:
+        k = texts[i][0]
+        start = entries[k][0]
+        nxt = next((t for t, _ in entries[k + 1:] if t > start), None)
+        n = len(lines[j].split())
+        end = min(nxt, start + 1.0 * n + 1.5) if nxt is not None else start + 0.6 * n + 1.0
+        res[j] = (start, max(end, start + 0.25 * n))
+    return res
+
+
+def align_txt(vocals: Path, txt: Path, device: str, model_name: str, lang, force=False,
+              lrc: Path = None) -> dict:
     import whisperx
 
     lines = read_lyrics_txt(txt)
@@ -304,7 +463,34 @@ def align_txt(vocals: Path, txt: Path, device: str, model_name: str, lang, force
 
     line_words = [ln.split() for ln in lines]
     flat = [w for lw in line_words for w in lw]
-    times = map_times(flat, whisper_words, t0, t1)
+    matched = []
+    times = map_times(flat, whisper_words, t0, t1, matched)
+
+    anchors = [None] * len(lines)
+    if lrc is not None and lrc.exists():
+        anchors = lrc_anchors(lines, lrc)
+        # .lrc může být k jiné verzi (delší intro...) -> porovnej s Whisperem na
+        # řádcích, kde Whisper spolehlivě trefil první slovo, a případně posuň
+        diffs, pos = [], 0
+        for lw, an in zip(line_words, anchors):
+            m, tt = matched[pos:pos + len(lw)], times[pos:pos + len(lw)]
+            pos += len(lw)
+            if an and m and m[0] and sum(m) >= len(lw) / 2:
+                diffs.append(tt[0][0] - an[0])
+        off = 0.0
+        if len(diffs) >= 3:
+            off = statistics.median(diffs)
+            spread = statistics.median(abs(d - off) for d in diffs)
+            if spread > 1.5:
+                print(f"  ! časy z {lrc.name} nesedí na nahrávku (rozptyl {spread:.1f} s), "
+                      f"nepoužívám je")
+                anchors = [None] * len(lines)
+        anchors = [(max(0.0, an[0] + off), min(dur, an[1] + off)) if an else None
+                   for an in anchors]
+        n_an = sum(an is not None for an in anchors)
+        if n_an:
+            shift = f", posun {off:+.2f} s" if abs(off) >= 0.05 else ""
+            print(f"  časy řádků z {lrc.name}: {n_an}/{len(lines)} řádků{shift}")
 
     try:
         align_model, meta = get_align_model(language, device)
@@ -313,11 +499,14 @@ def align_txt(vocals: Path, txt: Path, device: str, model_name: str, lang, force
         align_model = None
 
     segments, pos, failed = [], 0, 0
-    for ln, lw in zip(lines, line_words):
+    for ln, lw, an in zip(lines, line_words, anchors):
         tt = times[pos:pos + len(lw)]
         pos += len(lw)
-        s = max(0.0, min(t[0] for t in tt) - 0.3)
-        e = min(dur, max(t[1] for t in tt) + 0.3)
+        if an:  # pevný čas řádku z .lrc
+            s, e = max(0.0, an[0] - 0.25), min(dur, an[1] + 0.25)
+        else:
+            s = max(0.0, min(t[0] for t in tt) - 0.3)
+            e = min(dur, max(t[1] for t in tt) + 0.3)
         if e <= s:
             e = s + 0.3 * len(lw)
 
@@ -331,33 +520,62 @@ def align_txt(vocals: Path, txt: Path, device: str, model_name: str, lang, force
                     words = []
             except Exception:
                 words = []
-        if not words:  # zarovnání selhalo -> přibližné časy ze shody s Whisperem
+        if not words:
             failed += 1
-            words = [{"word": w, "start": round(t[0], 3), "end": round(t[1], 3)}
-                     for w, t in zip(lw, tt)]
+            if an:  # rozprostři slova po řádku z .lrc
+                s, e, words = an[0], max(an[1], an[0] + 0.1), []
+            else:  # přibližné časy ze shody s Whisperem
+                words = [{"word": w, "start": round(t[0], 3), "end": round(t[1], 3)}
+                         for w, t in zip(lw, tt)]
         segments.append(normalize_segment({"start": s, "end": e, "text": ln, "words": words}))
 
     if failed:
         print(f"  ! {failed}/{len(lines)} řádků se nepodařilo přesně zarovnat")
-    return {"language": language, "source": txt.name, "rules": TXT_RULES, "segments": segments}
+    return {"language": language, "source": txt.name, "rules": TXT_RULES,
+            "anchors": lrc.name if lrc is not None and lrc.exists() else None,
+            "segments": segments}
+
+
+def lyrics_source(txt: Optional[Path], lrc: Optional[Path]) -> Optional[Path]:
+    """Odkud vzít text: .txt, jinak text z .lrc (prázdný soubor = jako by nebyl)."""
+    for f in (txt, lrc):
+        if f is not None and f.exists() and read_lyrics_txt(f):
+            return f
+    return None
 
 
 def transcribe(vocals: Path, cache_json: Path, device: str, model_name: str, lang,
-               txt: Path = None, force=False):
-    if txt is not None and txt.exists() and read_lyrics_txt(txt):  # prázdný .txt = jako by nebyl
-        if (not force and cache_json.exists()
-                and cache_json.stat().st_mtime >= txt.stat().st_mtime):
-            data = json.loads(cache_json.read_text(encoding="utf-8"))
-            if data.get("rules") == TXT_RULES:
-                print(f"  [2/3] používám existující text: {cache_json.name}")
+               txt: Path = None, force=False, lrc: Path = None):
+    if lrc is not None and not lrc.exists():
+        lrc = None
+    src = lyrics_source(txt, lrc)
+
+    if cache_json.exists() and not force:
+        data = json.loads(cache_json.read_text(encoding="utf-8"))
+        if data.get("manual"):  # ručně upravené časování se samo nepřepisuje
+            newer = [f.name for f in (src, lrc) if f is not None
+                     and f.stat().st_mtime > cache_json.stat().st_mtime]
+            if newer:
+                print(f"  ! {', '.join(newer)} je novější než ručně upravený {cache_json.name}"
+                      f" - nechávám ruční úpravy (přepočet: --force)")
+            stage(2, "whisper", f"používám ručně upravený text: {cache_json.name}")
+            return data
+
+    if src is not None:
+        if not force and cache_json.exists():
+            mtime = cache_json.stat().st_mtime
+            if (all(f.stat().st_mtime <= mtime for f in (src, lrc) if f is not None)
+                    and data.get("rules") == TXT_RULES and data.get("source") == src.name
+                    and data.get("anchors") == (lrc.name if lrc else None)):
+                stage(2, "whisper", f"používám existující text: {cache_json.name}")
                 return data
-        print(f"  [2/3] časuju text z {txt.name} (WhisperX)...")
-        data = align_txt(vocals, txt, device, model_name, lang, force)
+        stage(2, "whisper", f"časuju text z {src.name} (WhisperX)...")
+        data = align_txt(vocals, src, device, model_name, lang, force, lrc)
     else:
-        if cache_json.exists() and not force:
-            print(f"  [2/3] používám existující text: {cache_json.name}")
-            return json.loads(cache_json.read_text(encoding="utf-8"))
-        print("  [2/3] přepisuju zpěv (WhisperX)...")
+        if cache_json.exists() and not force and not data.get("source"):
+            stage(2, "whisper", f"používám existující text: {cache_json.name}")
+            return data
+        stage(2, "whisper", "přepisuju zpěv (WhisperX)...")
         data = whisper_transcribe(vocals, device, model_name, lang, force)
 
     cache_json.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -749,7 +967,7 @@ def video_codec() -> list:
 
 def render(inst: Path, ass_path: Path, out: Path, res: str, cover=None, intro_end=None,
            duration: float = 0.0):
-    print("  [3/3] renderuju video (ffmpeg)...")
+    stage(3, "render", "renderuju video (ffmpeg)...")
     work = ass_path.parent
     W, H = (int(x) for x in res.lower().split("x"))
     # nekonečné pozadí omezit na délku písničky, jinak ho ffmpeg po konci zvuku
@@ -814,15 +1032,24 @@ def render(inst: Path, ass_path: Path, out: Path, res: str, cover=None, intro_en
 
     graph.append(f"[{last}]ass={ass_path.name}:fontsdir=fonts[v]")
 
+    def on_line(s):  # -progress pipe:1 -> řádky "klíč=hodnota"
+        m = re.fullmatch(r"(\w+)=(.*)", s)
+        if not m:
+            return False
+        if m.group(1) == "out_time_us" and duration > 0 and m.group(2).strip().isdigit():
+            progress(int(m.group(2)) / 1e6 / duration * 100)
+        return True
+
     # ffmpeg filtr "ass=" špatně snáší cesty s dvojtečkou/mezerami -> spouštím ve složce titulků
-    subprocess.run(
-        ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-stats",
+    codec = video_codec()
+    run_progress(
+        ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1",
          *bg_input, "-i", str(inst.resolve()), *thumb_input,
          "-filter_complex", ";".join(graph),
          "-map", "[v]", "-map", "1:a",
-         "-shortest", *video_codec(), "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
+         "-shortest", *codec, "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
          str(out.resolve())],
-        check=True, cwd=work,
+        on_line, cwd=work,
     )
 
 
@@ -834,6 +1061,7 @@ class Song:
     audio: Path
     txt: Optional[Path] = None
     cover: Optional[Path] = None
+    lrc: Optional[Path] = None   # synchronizovaný text - časy řádků
 
 
 def _first(files, exts):
@@ -843,14 +1071,14 @@ def _first(files, exts):
 def collect_songs(src: Path) -> list:
     """
     Písničky ze vstupu:
-      - samostatný soubor: <název>.mp3 (+ volitelně <název>.txt, <název>.jpg/.png)
-      - podsložka <název>/: audio, .txt a obrázek uvnitř se můžou jmenovat jakkoliv
+      - samostatný soubor: <název>.mp3 (+ volitelně <název>.txt, .lrc, .jpg/.png)
+      - podsložka <název>/: audio, .txt, .lrc a obrázek uvnitř se můžou jmenovat jakkoliv
     Když existuje podsložka i samostatný soubor se stejným názvem, vyhraje podsložka.
     """
     def loose(f: Path) -> Song:
         cover = next((f.with_suffix(e) for e in IMAGE_EXT if f.with_suffix(e).exists()), None)
-        txt = f.with_suffix(".txt")
-        return Song(f.stem, f, txt if txt.exists() else None, cover)
+        txt, lrc = f.with_suffix(".txt"), f.with_suffix(".lrc")
+        return Song(f.stem, f, txt if txt.exists() else None, cover, lrc if lrc.exists() else None)
 
     def folder(d: Path):
         files = [f for f in d.iterdir() if f.is_file()]
@@ -859,7 +1087,8 @@ def collect_songs(src: Path) -> list:
             return None
         if sum(f.suffix.lower() in AUDIO_EXT for f in files) > 1:
             print(f"! {d.name}: víc audio souborů, beru {audio.name}")
-        return Song(d.name, audio, _first(files, {".txt"}), _first(files, set(IMAGE_EXT)))
+        return Song(d.name, audio, _first(files, {".txt"}), _first(files, set(IMAGE_EXT)),
+                    _first(files, {".lrc"}))
 
     if src.is_file():
         return [loose(src)]
@@ -883,18 +1112,27 @@ def process(song: Song, args, device: str):
     name = song.name
     work = args.work / name  # vše kromě hotového videa, každá písnička zvlášť
     work.mkdir(parents=True, exist_ok=True)
-
-    vocals, inst = separate(song.audio, work, device, args.demucs_model)
-
     lyrics_json = work / "lyrics.json"
-    data = transcribe(vocals, lyrics_json, device, args.whisper_model, args.lang,
-                      txt=song.txt, force=args.force)
+
+    if args.rerender:  # jen nové titulky + video z hotových stop a lyrics.json
+        vocals, inst = work / "vocals.wav", work / "no_vocals.wav"
+        missing = [f.name for f in (vocals, inst, lyrics_json) if not f.exists()]
+        if missing:
+            raise RuntimeError(f"chybí {', '.join(missing)} - nejdřív spusť celé zpracování")
+        stage(1, "demucs", "stopy už existují, přeskakuju separaci")
+        stage(2, "whisper", f"používám existující text: {lyrics_json.name}")
+        data = json.loads(lyrics_json.read_text(encoding="utf-8"))
+    else:
+        vocals, inst = separate(song.audio, work, device, args.demucs_model)
+        data = transcribe(vocals, lyrics_json, device, args.whisper_model, args.lang,
+                          txt=song.txt, force=args.force, lrc=song.lrc)
 
     singers = None
     if data.get("source"):  # text z .txt -> řádky přesně tak, jak jsou napsané
         lines = [seg["words"] for seg in data["segments"] if seg["words"]]
-        if song.txt is not None and song.txt.exists():
-            parsed = parse_lyrics_txt(song.txt)
+        src = lyrics_source(song.txt, song.lrc)
+        if src is not None:
+            parsed = parse_lyrics_txt(src)
             if len(parsed) == len(lines):
                 singers = [s for _, s in parsed]
     else:
@@ -915,14 +1153,17 @@ def process(song: Song, args, device: str):
     ass_path.write_text(ass, encoding="utf-8")
     (work / "karaoke.lrc").write_text(lrc, encoding="utf-8")
 
-    if not args.no_video:
-        render(inst, ass_path, args.output / f"{name}_karaoke.mp4", args.res, cover, intro_end,
-               duration)
+    if args.no_video:
+        return None
+    out = args.output / f"{name}_karaoke.mp4"
+    render(inst, ass_path, out, args.res, cover, intro_end, duration)
+    return out
 
 
 def main():
+    global PROGRESS_JSON
     p = argparse.ArgumentParser(description="Udělá karaoke z libovolné písničky.")
-    p.add_argument("input", type=Path, help="audio soubor nebo složka")
+    p.add_argument("input", type=Path, nargs="+", help="audio soubory nebo složky")
     p.add_argument("-o", "--output", type=Path, default=Path("karaoke"),
                    help="výstupní složka - jen hotová videa")
     p.add_argument("-w", "--work", type=Path, default=None,
@@ -938,40 +1179,68 @@ def main():
     p.add_argument("--max-chars", type=int, default=40, help="max znaků na řádek")
     p.add_argument("--no-video", action="store_true", help="jen titulky + instrumentálka")
     p.add_argument("--force", action="store_true", help="znovu přepsat text i když už existuje")
+    p.add_argument("--rerender", action="store_true",
+                   help="jen přegenerovat titulky a video z hotových stop a work/<název>/lyrics.json")
+    p.add_argument("--progress-json", action="store_true",
+                   help="vypisovat průběh jako řádky '@@{json}' (pro GUI)")
     args = p.parse_args()
+    PROGRESS_JSON = args.progress_json
+    if PROGRESS_JSON:  # v logu GUI jen to podstatné, ne varování knihoven (torchcodec, pyannote...)
+        import logging
+        import warnings
+        warnings.filterwarnings("ignore")
+        logging.getLogger("lightning").setLevel(logging.ERROR)
+        logging.getLogger("lightning.pytorch").setLevel(logging.ERROR)
     if args.work is None:
         args.work = args.output.parent / "work"
 
-    if not args.input.exists():
-        sys.exit(f"Nenalezeno: {args.input}")
-    if not args.no_video and not shutil.which("ffmpeg"):
-        sys.exit("Chybí ffmpeg v PATH (Windows: winget install ffmpeg)")
+    def fail(msg):
+        emit("fatal", msg=msg)
+        sys.exit(msg)
 
-    songs = collect_songs(args.input)
+    for src in args.input:
+        if not src.exists():
+            fail(f"Nenalezeno: {src}")
+    if not args.no_video and not shutil.which("ffmpeg"):
+        fail("Chybí ffmpeg v PATH (Windows: winget install ffmpeg)")
+
+    songs = {}
+    for src in args.input:
+        for s in collect_songs(src):
+            songs.setdefault(s.name, s)
+    songs = list(songs.values())
     if args.only:
         songs = [s for s in songs if any(o.lower() in s.name.lower() for o in args.only)]
     if not songs:
-        sys.exit("Žádné audio soubory.")
+        fail("Žádné audio soubory.")
 
     device = detect_device(args.device)
     args.output.mkdir(parents=True, exist_ok=True)
-    print(f"Zařízení: {device}, písniček: {len(songs)}\n")
+    print(f"Zařízení: {device}, písniček: {len(songs)}\n", flush=True)
+    emit("start", total=len(songs), device=device, songs=[s.name for s in songs])
 
     failed = []
     for i, song in enumerate(songs, 1):
         extra = [f"text: {song.txt.name}"] if song.txt else []
+        extra += [f"časy řádků: {song.lrc.name}"] if song.lrc else []
         extra += [f"obrázek: {song.cover.name}"] if song.cover else []
-        print(f"[{i}/{len(songs)}] {song.name}" + (f"  ({', '.join(extra)})" if extra else ""))
+        print(f"[{i}/{len(songs)}] {song.name}" + (f"  ({', '.join(extra)})" if extra else ""),
+              flush=True)
+        emit("song", i=i, total=len(songs), name=song.name)
         try:
-            process(song, args, device)
-            print("  hotovo\n")
+            out = process(song, args, device)
+            print("  hotovo\n", flush=True)
+            emit("done", name=song.name, out=str(out.resolve()) if out else None)
         except Exception as ex:
-            print(f"  CHYBA: {ex}\n")
+            progress_end()
+            print(f"  CHYBA: {ex}\n", flush=True)
+            emit("error", name=song.name, msg=str(ex))
             failed.append(song.name)
 
     print(f"Výstup: {args.output.resolve()}")
     if failed:
         print("Nepovedlo se: " + ", ".join(failed))
+    emit("finished", failed=failed, output=str(args.output.resolve()))
 
 
 if __name__ == "__main__":
