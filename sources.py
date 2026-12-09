@@ -114,12 +114,19 @@ BROWSERS = {"firefox": "Firefox", "chrome": "Chrome", "edge": "Edge", "brave": "
             "opera": "Opera", "vivaldi": "Vivaldi", "chromium": "Chromium"}
 
 
+CHROME_APP = "chrome_app"  # Chrome s vlastním profilem Karaoke studia (viz chrome_login.py)
+
+
 def set_cookies(browser: str = "", file: str = ""):
-    COOKIES["browser"] = browser if browser in BROWSERS else ""
+    COOKIES["browser"] = browser if browser in BROWSERS or browser == CHROME_APP else ""
     COOKIES["file"] = file or ""
 
 
 def _cookie_opts() -> dict:
+    if COOKIES["browser"] == CHROME_APP:
+        import chrome_login
+        # cookies se z profilu vytáhnou čerstvé (nejvýš 2 min staré)
+        return {"cookiefile": str(chrome_login.export_cookies(max_age=120))}
     if COOKIES["browser"]:
         return {"cookiesfrombrowser": (COOKIES["browser"], None, None, None)}
     if COOKIES["file"] and Path(COOKIES["file"]).is_file():
@@ -146,6 +153,8 @@ def friendly_error(ex: Exception) -> str:
     msg = _ANSI_RE.sub("", str(ex)).replace("ERROR: ", "").strip()
     low = msg.lower()
     browser = BROWSERS.get(COOKIES["browser"], COOKIES["browser"])
+    if type(ex).__name__ == "ChromeError":
+        return msg
     if "confirm your age" in low or "age-restricted" in low or "inappropriate for some users" in low:
         if not (COOKIES["browser"] or COOKIES["file"]):
             return ("Video je věkově omezené - YouTube chce přihlášení. V Nastavení → YouTube "
@@ -176,7 +185,12 @@ def check_cookies() -> dict:
     import http.cookiejar
 
     try:
-        if COOKIES["browser"]:
+        if COOKIES["browser"] == CHROME_APP:
+            import chrome_login
+            jar = http.cookiejar.MozillaCookieJar(str(chrome_login.export_cookies()))
+            jar.load(ignore_discard=True, ignore_expires=True)
+            src = "Chrome (Karaoke studio)"
+        elif COOKIES["browser"]:
             from yt_dlp.cookies import extract_cookies_from_browser
             jar = extract_cookies_from_browser(COOKIES["browser"])
             src = BROWSERS.get(COOKIES["browser"], COOKIES["browser"])
@@ -190,6 +204,9 @@ def check_cookies() -> dict:
         return {"ok": False, "msg": friendly_error(ex)}
     yt = [c for c in jar if c.domain.endswith("youtube.com")]
     if not any(c.name in ("SAPISID", "__Secure-3PSID", "SID") for c in yt):
+        if COOKIES["browser"] == CHROME_APP:
+            return {"ok": False, "msg": "V Chrome pro Karaoke studio nejsi přihlášený - klikni „Otevřít Chrome "
+                                        "pro přihlášení“, přihlas se na YouTube a okno zavři."}
         return {"ok": False, "msg": f"{src}: nejsi přihlášený - přihlas se v tom prohlížeči na youtube.com."}
 
     # cookies tam jsou, ale jestli přihlášení ještě platí, ví jen YouTube
@@ -201,6 +218,9 @@ def check_cookies() -> dict:
     if m and m.group(1) == "true":
         return {"ok": True, "msg": f"{src}: přihlášení k YouTube platí ✓ (účet musí mít ověřený věk)"}
     if m:
+        if COOKIES["browser"] == CHROME_APP:
+            return {"ok": False, "msg": "Přihlášení v Chrome pro Karaoke studio neplatí - klikni „Otevřít Chrome "
+                                        "pro přihlášení“, přihlas se znovu a okno zavři."}
         return {"ok": False, "msg": f"{src}: přihlášení je staré a YouTube ho už neuznává. Otevři {src}, "
                                     f"přihlas se znovu na youtube.com (a pusť tam to video, ať potvrdíš věk), "
                                     f"pak to zkus znovu."}

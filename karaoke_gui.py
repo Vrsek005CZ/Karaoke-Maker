@@ -33,6 +33,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 import webview
 
+import chrome_login
 import karaoke
 import sources
 import youtube
@@ -568,6 +569,23 @@ class Api:
 
     def cookies_check(self):
         return sources.check_cookies()
+
+    def chrome_open_login(self):
+        try:
+            chrome_login.open_login()
+            return {"ok": True}
+        except Exception as ex:
+            return {"error": str(ex)}
+
+    def chrome_state(self):
+        return {"profile": chrome_login.has_profile(), "open": chrome_login.profile_in_use()}
+
+    def chrome_forget(self):
+        try:
+            chrome_login.forget()
+            return {"ok": True}
+        except Exception as ex:
+            return {"error": str(ex)}
 
     def yt_status(self):
         st = {"client": youtube.has_client(), "channel": None, "error": None}

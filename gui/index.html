@@ -365,13 +365,26 @@
         <div class="row">
           <select id="ytCookies" style="flex:1">
             <option value="">bez přihlášení</option>
-            <option value="firefox">cookies z Firefoxu (doporučeno)</option>
-            <option value="chrome">cookies z Chrome</option>
+            <option value="chrome_app">Chrome – přihlášení ve vlastním okně</option>
+            <option value="firefox">cookies z Firefoxu</option>
+            <option value="chrome">cookies z hlavního profilu Chrome (většinou nejde)</option>
             <option value="edge">cookies z Edge</option>
             <option value="brave">cookies z Brave</option>
             <option value="file">soubor cookies.txt…</option>
           </select>
           <button class="small" id="ytCookiesTest">Vyzkoušet</button>
+        </div>
+        <span></span>
+        <div id="chromeBox" style="display:none">
+          <div class="row" style="margin-bottom:6px">
+            <button class="small" id="chromeOpen">Otevřít Chrome pro přihlášení</button>
+            <button class="small danger" id="chromeForget" title="Smaže profil Chrome Karaoke studia včetně přihlášení">Odhlásit</button>
+          </div>
+          <div class="hint">
+            Otevře se samostatné okno Chrome (vlastní profil jen pro Karaoke studio, tvůj normální Chrome zůstane nedotčený).
+            V něm se <b>přihlas k YouTube</b>, otevři nějaké věkově omezené video a potvrď věk, pak <b>okno zavři</b> a dej Vyzkoušet.
+            Přihlášení vydrží – před každým stahováním si ho aplikace z toho profilu sama přečte.
+          </div>
         </div>
         <span></span>
         <div class="hint" id="ytCookiesMsg"></div>
@@ -747,9 +760,8 @@ document.addEventListener("click", e => {
 
 // ---------------------------------------------------------------- YouTube: přihlášení pro stahování
 
-const COOKIE_HINT = "Potřeba jen pro věkově omezená videa. Musíš být v tom prohlížeči přihlášený na youtube.com. " +
-  "Chrome a Edge od roku 2024 cookies šifrují a často je nejde přečíst – nejspolehlivější je Firefox, " +
-  "nebo soubor cookies.txt (rozšíření „Get cookies.txt LOCALLY“).";
+const COOKIE_HINT = "Potřeba jen pro věkově omezená videa. Chrome a Edge cookies svého hlavního profilu šifrují, " +
+  "takže je nejde přečíst – pro Chrome použij „přihlášení ve vlastním okně“. Firefox jde číst přímo.";
 
 function renderCookies(msg, ok) {
   const st = S.settings;
@@ -758,7 +770,16 @@ function renderCookies(msg, ok) {
   el.style.color = ok == null ? "" : ok ? "var(--green)" : "var(--red)";
   el.textContent = msg || (st.yt_cookies_file && !st.yt_cookies_browser ? `Soubor: ${st.yt_cookies_file}` : COOKIE_HINT);
   $("#ytCookiesTest").disabled = !$("#ytCookies").value;
+  $("#chromeBox").style.display = $("#ytCookies").value === "chrome_app" ? "" : "none";
 }
+$("#chromeOpen").onclick = async () => {
+  const r = await api.chrome_open_login();
+  renderCookies(r.error || "Přihlas se v otevřeném okně Chrome, potvrď věk na nějakém omezeném videu, okno zavři a dej Vyzkoušet.", r.error ? false : null);
+};
+$("#chromeForget").onclick = async () => {
+  const r = await api.chrome_forget();
+  renderCookies(r.error || "Odhlášeno – profil Chrome Karaoke studia je smazaný.", r.error ? false : null);
+};
 $("#ytCookies").onchange = async e => {
   const v = e.target.value;
   if (v === "file") {
@@ -770,7 +791,7 @@ $("#ytCookies").onchange = async e => {
     S.settings = await api.save_settings({ yt_cookies_browser: v, yt_cookies_file: "" });
     renderCookies();
   }
-  if ($("#ytCookies").value) $("#ytCookiesTest").click();
+  if ($("#ytCookies").value && $("#ytCookies").value !== "chrome_app") $("#ytCookiesTest").click();
 };
 $("#ytCookiesTest").onclick = async () => {
   renderCookies("zkouším…");
