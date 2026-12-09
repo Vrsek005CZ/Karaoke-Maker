@@ -195,6 +195,15 @@
   .cov-cap { padding: 7px 9px; font-size: 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .cov-cap b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
   .cov-cap span { color: var(--muted); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* hromadné nahrání */
+  .ub-list { display: flex; flex-direction: column; gap: 6px; max-height: 46vh; overflow-y: auto; padding-right: 4px; }
+  .ub-row { display: grid; grid-template-columns: 22px 72px minmax(0, 1fr); gap: 10px; align-items: center;
+    padding: 7px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); }
+  .ub-row.off { opacity: .5; }
+  .ub-row img { width: 72px; aspect-ratio: 1; object-fit: cover; border-radius: 6px; background: #0b0617; }
+  .ub-row input[type=text] { width: 100%; }
+  .ub-row .sub { font-size: 12px; color: var(--muted); margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   ::-webkit-scrollbar { width: 10px; height: 10px; }
   ::-webkit-scrollbar-thumb { background: #3a2a62; border-radius: 99px; border: 2px solid transparent; background-clip: padding-box; }
 </style>
@@ -254,6 +263,8 @@
         <button class="primary" id="btnStart" style="flex:1">▶ Spustit vybrané</button>
         <button class="danger" id="btnCancel" disabled>■ Zrušit</button>
       </div>
+      <button id="btnUpBatch" style="width:100%; margin-top:8px" disabled
+        title="Nahraje hotová videa vybraných písniček na připojený YouTube kanál">⬆ Nahrát vybrané na YouTube</button>
       <div style="margin-top:14px">
         <div class="now" id="now"><span class="muted">Nic neběží</span></div>
         <div class="bar" id="totalBar"><i></i></div>
@@ -353,6 +364,40 @@
       <span style="flex:1"></span>
       <button id="covClose">Zavřít</button>
       <button class="primary" id="covUse" disabled>Použít vybraný obal</button>
+    </footer>
+  </div>
+</div>
+
+<!-- hromadné nahrání na YouTube -->
+<div class="modal-bg" id="ubModal">
+  <div class="modal" style="width:min(940px, 95vw)">
+    <header><h3 id="ubTitle">Nahrát vybrané na YouTube</h3></header>
+    <div class="body">
+      <div id="ubWarn"></div>
+      <div class="row" style="gap:10px 20px; flex-wrap:wrap; margin-bottom:12px">
+        <label class="check">Viditelnost
+          <select id="ubPrivacy">
+            <option value="private">Soukromé</option>
+            <option value="unlisted">Neveřejné (jen s odkazem)</option>
+            <option value="public">Veřejné</option>
+          </select></label>
+        <label class="check"><input type="checkbox" id="ubLyrics"> text písničky do popisu</label>
+        <label class="check"><input type="checkbox" id="ubThumb"> miniatura z úvodu videa</label>
+        <span style="flex:1"></span>
+        <button class="small" id="ubAll">Vybrat vše</button>
+        <button class="small" id="ubNew">Jen nenahrané</button>
+      </div>
+      <div class="ub-list" id="ubList"></div>
+      <div class="hint" style="margin-top:10px">
+        Popis a štítky se vyplní automaticky (jako u jednotlivého nahrání), název můžeš upravit.
+        Videa se nahrávají postupně, průběh uvidíš v hlavním okně. YouTube API dovolí asi <b>6 nahrání denně</b> –
+        po vyčerpání kvóty se zbytek přeskočí a nahraješ ho zítra.
+      </div>
+    </div>
+    <footer>
+      <span class="msg" id="ubMsg" style="flex:1; margin:0"></span>
+      <button id="ubClose">Zavřít</button>
+      <button class="primary" id="ubGo" disabled>⬆ Nahrát</button>
     </footer>
   </div>
 </div>
@@ -524,6 +569,8 @@ function renderSongs() {
     const st = S.status[s.name];
     const chips = [];
     if (st) chips.push(`<span class="chip ${st.cls}">${esc(st.text)}</span>`);
+    const us = U.status[s.name];
+    if (us) chips.push(`<span class="chip ${us.cls}" title="${esc(us.title || "")}">${esc(us.text)}</span>`);
     if (s.txt) chips.push(`<span class="chip ok" title="${esc(s.txt)}">text ✓</span>`);
     else if (s.lrc) chips.push(`<span class="chip ok">text z .lrc ✓</span>`);
     else chips.push(`<span class="chip" title="Text se přepíše Whisperem - méně přesné">bez textu</span>`);
@@ -587,6 +634,9 @@ function updateButtons() {
   $("#btnStart").textContent = S.selected.size > 1 ? `▶ Spustit vybrané (${S.selected.size})` : "▶ Spustit vybrané";
   $("#btnCancel").disabled = !S.running;
   $("#btnDownload").disabled = S.downloading;
+  const nv = videoKeys().length;
+  $("#btnUpBatch").disabled = !nv || U.uploading;
+  $("#btnUpBatch").textContent = nv > 1 ? `⬆ Nahrát vybrané na YouTube (${nv})` : "⬆ Nahrát vybrané na YouTube";
 }
 
 // ---------------------------------------------------------------- zpracování
@@ -1070,32 +1120,150 @@ $("#upGo").onclick = async () => {
   const r = await api.yt_upload(U.song.key, meta, $("#upThumb").checked);
   if (r.error) { $("#upFormMsg").textContent = r.error; return; }
   $("#upModal").classList.remove("show");
-  U.uploading = true;
-  upProgress({ name: U.song.name, pct: 0, msg: "připravuju…" });
+  upStarted([U.song.name]);
 };
 $("#upStop").onclick = () => api.yt_cancel();
 
+// průběh nahrávání (jedno video i hromadně) - U.status = štítky u písniček
+U.status = {};
+U.last = null;
+const PRIV = { private: "soukromé", unlisted: "neveřejné", public: "veřejné" };
+
+function upStarted(names) {
+  U.uploading = true; U.last = null;
+  U.status = {};
+  for (const n of names) U.status[n] = { cls: "", text: "YouTube: čeká" };
+  upProgress({ name: names[0], i: 1, total: names.length, pct: 0, msg: "připravuju…" });
+  renderSongs();
+}
 function upProgress(d) {
+  U.uploading = true;
   $("#upBox").style.display = "";
   $("#upStop").style.display = "";
-  $("#upNow").innerHTML = `<span class="muted">YouTube ·</span> ${esc(d.name)}`;
-  $("#upBar").classList.toggle("indet", d.pct == null);
-  $("#upBar").firstElementChild.style.width = `${d.pct ?? 0}%`;
+  const tot = d.total || 1, i = d.i || 1;
+  $("#upNow").innerHTML = `<span class="muted">YouTube${tot > 1 ? ` ${i}/${tot}` : ""} ·</span> ${esc(d.name)}`;
+  // celkový průběh přes všechna videa
+  const pct = d.pct == null ? null : ((i - 1) + d.pct / 100) / tot * 100;
+  $("#upBar").classList.toggle("indet", pct == null);
+  $("#upBar").firstElementChild.style.width = `${pct ?? 0}%`;
   $("#upMsg").classList.remove("err");
   $("#upMsg").textContent = d.pct == null ? d.msg : `${d.msg} ${Math.round(d.pct)} %`;
+  if (U.status[d.name]?.text !== "YouTube: nahrává se…") { U.status[d.name] = { cls: "gold", text: "YouTube: nahrává se…" }; renderSongs(); }
+  updateButtons();
+}
+function upItem(d) {
+  U.last = d;
+  U.status[d.name] = d.ok ? { cls: "ok", text: "YouTube: nahráno ✓" }
+    : { cls: "err", text: d.cancelled ? "YouTube: zrušeno" : "YouTube: chyba", title: d.error };
+  renderSongs();
 }
 function upDone(d) {
   U.uploading = false;
   $("#upStop").style.display = "none";
   $("#upBar").classList.remove("indet");
-  $("#upBar").firstElementChild.style.width = d.ok ? "100%" : "0%";
-  $("#upMsg").classList.toggle("err", !d.ok);
-  if (d.ok) {
-    const priv = { private: "soukromé", unlisted: "neveřejné", public: "veřejné" }[d.privacy] || d.privacy;
-    $("#upMsg").innerHTML = `Nahráno (${priv}): <span data-url="${esc(d.url)}">${esc(d.url)}</span>` +
-      (d.warning ? `<br><span style="color:var(--gold)">${esc(d.warning)}</span>` : "");
-  } else $("#upMsg").textContent = d.error;
+  for (const n of d.skipped) U.status[n] = { cls: "", text: d.cancelled ? "YouTube: zrušeno" : "YouTube: přeskočeno (kvóta)" };
+  const okAll = !d.failed.length && !d.skipped.length;
+  $("#upBar").firstElementChild.style.width = `${d.done.length / d.total * 100}%`;
+  $("#upMsg").classList.toggle("err", !okAll);
+  if (d.total === 1 && U.last) {
+    const r = U.last;
+    $("#upMsg").innerHTML = r.ok
+      ? `Nahráno (${PRIV[r.privacy] || r.privacy}): <span data-url="${esc(r.url)}">${esc(r.url)}</span>` +
+        (r.warning ? `<br><span style="color:var(--gold)">${esc(r.warning)}</span>` : "")
+      : esc(r.error);
+  } else {
+    const parts = [`Nahráno ${d.done.length} z ${d.total}`];
+    if (d.failed.length) parts.push(`chyba: ${d.failed.length}`);
+    if (d.skipped.length) parts.push(`${d.cancelled ? "zrušeno" : "přeskočeno kvůli kvótě"}: ${d.skipped.length}`);
+    $("#upMsg").textContent = parts.join(" · ") + (d.failed.length ? " – podrobnosti v logu" : "");
+  }
+  renderSongs(); updateButtons();
 }
+
+// ---------------------------------------------------------------- hromadné nahrání
+
+const UB = { items: [] };
+const videoKeys = () => S.songs.filter(s => S.selected.has(s.key) && s.video).map(s => s.key);
+
+async function openUpBatch() {
+  const keys = videoKeys();
+  if (!keys.length) return;
+  $("#ubModal").classList.add("show");
+  $("#ubList").innerHTML = ""; $("#ubWarn").innerHTML = ""; $("#ubMsg").textContent = "načítám…";
+  const st = await refreshYt();
+  const r = await api.yt_metas(keys, !!S.settings.yt_lyrics);
+  $("#ubPrivacy").value = r.privacy; $("#ubThumb").checked = !!r.thumb; $("#ubLyrics").checked = !!r.lyrics;
+  fillUpBatch(r.items);
+  const warn = [];
+  if (!st.channel) warn.push(`<div class="warn err">${st.error ? esc(st.error) : "YouTube kanál není připojený."}
+    Připoj ho v <span data-act-open="settings" style="cursor:pointer;color:var(--blue)">Nastavení → YouTube</span>.</div>`);
+  else warn.push(`<div class="warn" style="background:none;border-color:var(--line);color:var(--muted)">Kanál: <b style="color:var(--text)">${esc(st.channel.title)}</b></div>`);
+  if (r.uploading || U.uploading) warn.push(`<div class="warn">Právě se nahrává – počkej, až doběhne.</div>`);
+  $("#ubWarn").innerHTML = warn.join("");
+  UB.blocked = !st.channel || r.uploading || U.uploading;
+  ubUpdate();
+}
+function fillUpBatch(items) {
+  // zachovej ručně upravené názvy a zaškrtnutí při přenačtení (přepnutí textu v popisu)
+  const prev = Object.fromEntries(UB.items.map(it => [it.key, it]));
+  UB.items = items.map(it => ({ ...it, on: prev[it.key] ? prev[it.key].on : !it.previous,
+                                title: prev[it.key]?.title ?? it.meta.title }));
+  $("#ubList").innerHTML = UB.items.map((it, k) => `
+    <div class="ub-row ${it.on ? "" : "off"}" data-k="${k}">
+      <input type="checkbox" ${it.on ? "checked" : ""} data-act="on">
+      <img src="../cover?key=${encodeURIComponent(it.key)}" alt="" onerror="this.style.visibility='hidden'">
+      <div style="min-width:0">
+        <input type="text" value="${esc(it.title)}" maxlength="100" data-act="title">
+        <div class="sub">${esc(it.name)}${it.previous
+          ? ` · <span style="color:var(--gold)">už nahráno ${esc(it.previous.uploaded || "")}</span> <span data-url="${esc(it.previous.url)}">${esc(it.previous.url)}</span>`
+          : ""}</div>
+      </div>
+    </div>`).join("");
+  ubUpdate();
+}
+function ubUpdate() {
+  const n = UB.items.filter(it => it.on).length;
+  $("#ubGo").textContent = `⬆ Nahrát (${n})`;
+  $("#ubGo").disabled = !n || UB.blocked;
+  const skipped = S.songs.filter(s => S.selected.has(s.key) && !s.video).length;
+  $("#ubMsg").classList.toggle("err", n > 6);
+  $("#ubMsg").textContent = n > 6 ? `${n} videí je víc než denní kvóta (asi 6) – zbytek se přeskočí.`
+    : skipped ? `${skipped} vybraných písniček nemá video, ty se nenahrají.` : "";
+}
+$("#ubList").addEventListener("input", e => {
+  const row = e.target.closest(".ub-row"); if (!row) return;
+  const it = UB.items[+row.dataset.k];
+  if (e.target.dataset.act === "title") it.title = e.target.value;
+  if (e.target.dataset.act === "on") { it.on = e.target.checked; row.classList.toggle("off", !it.on); ubUpdate(); }
+});
+function fillUpBatch2() {
+  $$("#ubList .ub-row").forEach((row, k) => { row.classList.toggle("off", !UB.items[k].on); row.querySelector("[data-act=on]").checked = UB.items[k].on; });
+  ubUpdate();
+}
+$("#ubAll").onclick = () => { UB.items.forEach(it => it.on = true); fillUpBatch2(); };
+$("#ubNew").onclick = () => { UB.items.forEach(it => it.on = !it.previous); fillUpBatch2(); };
+$("#ubLyrics").onchange = async e => {
+  const r = await api.yt_metas(UB.items.map(it => it.key), e.target.checked);
+  S.settings.yt_lyrics = e.target.checked;
+  const titles = Object.fromEntries(UB.items.map(it => [it.key, it]));
+  UB.items = r.items.map(it => ({ ...it, on: titles[it.key]?.on ?? !it.previous, title: titles[it.key]?.title ?? it.meta.title }));
+  fillUpBatch2();
+};
+$("#ubWarn").addEventListener("click", e => {
+  if (e.target.closest("[data-act-open=settings]")) { $("#ubModal").classList.remove("show"); $("#btnSettings").click(); }
+});
+$("#ubClose").onclick = () => $("#ubModal").classList.remove("show");
+$("#ubGo").onclick = async () => {
+  const chosen = UB.items.filter(it => it.on);
+  if (chosen.some(it => !it.title.trim())) { $("#ubMsg").textContent = "Každé video musí mít název."; return; }
+  const privacy = $("#ubPrivacy").value;
+  const items = chosen.map(it => ({ key: it.key, meta: { ...it.meta, title: it.title.trim(), privacy } }));
+  const r = await api.yt_upload_batch(items, $("#ubThumb").checked);
+  if (r.error) { $("#ubMsg").textContent = r.error; $("#ubMsg").classList.add("err"); return; }
+  $("#ubModal").classList.remove("show");
+  upStarted(chosen.map(it => it.name));
+};
+$("#btnUpBatch").onclick = openUpBatch;
 
 // ---------------------------------------------------------------- backend -> stránka
 
@@ -1111,6 +1279,7 @@ window.onBackend = batch => {
     else if (kind === "dl_done") onDlDone(data);
     else if (kind === "yt_conn") onYtConn(data);
     else if (kind === "up") { U.uploading = true; upProgress(data); }
+    else if (kind === "up_item") upItem(data);
     else if (kind === "up_done") upDone(data);
   }
 };

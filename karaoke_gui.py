@@ -716,45 +716,88 @@ class Api:
                 "previous": prev, "thumb": self._settings.get("yt_thumb", True),
                 "uploading": self._upload is not None}
 
+    def yt_metas(self, keys: list, with_lyrics: bool):
+        """Výchozí údaje pro hromadné nahrání (jen písničky s hotovým videem)."""
+        self.save_settings({"yt_lyrics": bool(with_lyrics)})
+        out = []
+        for k in keys:
+            m = self.yt_meta(k)
+            if not m.get("error") and m["video"]:
+                out.append({"key": k, **m})
+        return {"items": out, "privacy": self._settings.get("yt_privacy", "private"),
+                "thumb": self._settings.get("yt_thumb", True), "lyrics": with_lyrics,
+                "uploading": self._upload is not None}
+
     def yt_upload(self, key: str, meta: dict, thumb: bool):
+        return self.yt_upload_batch([{"key": key, "meta": meta}], thumb)
+
+    def yt_upload_batch(self, items: list, thumb: bool):
+        """Nahraje videa postupně za sebou. items = [{"key", "meta"}]"""
         if self._upload is not None:
-            return {"error": "Už se nahrává jiné video."}
-        sw = self._song_work(key)
-        if sw is None:
-            return {"error": "Písnička nenalezena."}
-        s, work = sw
-        video = Path(self._settings["output"]) / f"{s.name}_karaoke.mp4"
-        if not video.exists():
-            return {"error": "Video ještě není vyrenderované."}
+            return {"error": "Už se nahrává - počkej, až doběhne."}
         if not youtube.TOKEN_FILE.exists():
             return {"error": "YouTube kanál není připojený (Nastavení → YouTube)."}
-        self.save_settings({"yt_privacy": meta.get("privacy", "private"), "yt_thumb": bool(thumb)})
+        jobs, missing = [], []
+        for it in items:
+            sw = self._song_work(it.get("key", ""))
+            if sw is None:
+                continue
+            s, work = sw
+            video = Path(self._settings["output"]) / f"{s.name}_karaoke.mp4"
+            (jobs if video.exists() else missing).append((s, work, video, it.get("meta") or {}))
+        if not jobs:
+            return {"error": "Žádné z vybraných videí není vyrenderované."}
+        self.save_settings({"yt_privacy": jobs[0][3].get("privacy", "private"), "yt_thumb": bool(thumb)})
         cancel = threading.Event()
         self._upload = cancel
-
-        def prog(pct, msg):
-            self._push("up", {"name": s.name, "pct": None if pct < 0 else pct, "msg": msg})
+        total = len(jobs)
 
         def run():
+            done, failed, skipped = [], [], []
             try:
-                th = youtube.make_thumbnail(video, work / "youtube_thumb.jpg") if thumb else None
-                r = youtube.upload(video, meta, prog, cancel, th)
-                rec = {**r, "title": meta.get("title"), "uploaded": time.strftime("%Y-%m-%d %H:%M")}
-                (work / "youtube.json").write_text(json.dumps(rec, ensure_ascii=False, indent=1),
-                                                   encoding="utf-8")
-                self._push("log", f"Nahráno na YouTube: {s.name} → {r['url']}")
-                if r.get("warning"):
-                    self._push("log", f"! {r['warning']}")
-                self._push("up_done", {"ok": True, "name": s.name, **r})
-            except Exception as ex:
-                self._push("log", f"YouTube CHYBA ({s.name}): {ex}")
-                self._push("up_done", {"ok": False, "name": s.name, "error": str(ex)})
+                for i, (s, work, video, meta) in enumerate(jobs, 1):
+                    if cancel.is_set():
+                        skipped += [j[0].name for j in jobs[i - 1:]]
+                        break
+
+                    def prog(pct, msg, s=s, i=i):
+                        self._push("up", {"name": s.name, "i": i, "total": total,
+                                          "pct": None if pct < 0 else pct, "msg": msg})
+
+                    prog(0, "připravuju...")
+                    try:
+                        th = youtube.make_thumbnail(video, work / "youtube_thumb.jpg") if thumb else None
+                        r = youtube.upload(video, meta, prog, cancel, th)
+                        rec = {**r, "title": meta.get("title"), "uploaded": time.strftime("%Y-%m-%d %H:%M")}
+                        (work / "youtube.json").write_text(json.dumps(rec, ensure_ascii=False, indent=1),
+                                                           encoding="utf-8")
+                        self._push("log", f"Nahráno na YouTube: {s.name} → {r['url']}")
+                        if r.get("warning"):
+                            self._push("log", f"! {r['warning']}")
+                        done.append(s.name)
+                        self._push("up_item", {"ok": True, "name": s.name, "i": i, "total": total, **r})
+                        self._push("songs_changed")
+                    except Exception as ex:
+                        cancelled = cancel.is_set()
+                        self._push("log", f"YouTube {'zrušeno' if cancelled else 'CHYBA'} ({s.name}): {ex}")
+                        self._push("up_item", {"ok": False, "name": s.name, "i": i, "total": total,
+                                               "error": str(ex), "cancelled": cancelled})
+                        if cancelled:
+                            skipped += [j[0].name for j in jobs[i:]]
+                            break
+                        failed.append(s.name)
+                        if isinstance(ex, youtube.QuotaError):  # dnes už nic dalšího neprojde
+                            skipped += [j[0].name for j in jobs[i:]]
+                            self._push("log", "Došla denní kvóta YouTube API - zbytek nahraj zítra.")
+                            break
             finally:
                 self._upload = None
+                self._push("up_done", {"total": total, "done": done, "failed": failed, "skipped": skipped,
+                                       "cancelled": cancel.is_set()})
                 self._push("songs_changed")
 
         threading.Thread(target=run, daemon=True).start()
-        return {"ok": True}
+        return {"ok": True, "total": total, "missing": [m[0].name for m in missing]}
 
     def yt_cancel(self):
         if self._upload is not None:

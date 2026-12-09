@@ -145,16 +145,32 @@ def channel_info() -> Optional[dict]:
             "url": f"https://www.youtube.com/channel/{ch['id']}"}
 
 
+class QuotaError(YouTubeError):
+    """Došla denní kvóta API - další nahrávání dnes nemá smysl zkoušet."""
+
+
+QUOTA_REASONS = ("quotaExceeded", "dailyLimitExceeded", "uploadLimitExceeded")
+
+
+def _error_reason(ex) -> str:
+    try:
+        from googleapiclient.errors import HttpError
+        if isinstance(ex, HttpError):
+            err = json.loads(ex.content.decode("utf-8"))["error"]
+            return (err.get("errors") or [{}])[0].get("reason", "") or err.get("status", "")
+    except Exception:
+        pass
+    return ""
+
+
 def _api_error(ex) -> str:
     """Chyba z Google API -> česky."""
     try:
         from googleapiclient.errors import HttpError
         if isinstance(ex, HttpError):
-            reason = ""
+            reason = _error_reason(ex)
             try:
-                err = json.loads(ex.content.decode("utf-8"))["error"]
-                reason = (err.get("errors") or [{}])[0].get("reason", "") or err.get("status", "")
-                text = err.get("message", "")
+                text = json.loads(ex.content.decode("utf-8"))["error"].get("message", "")
             except Exception:
                 text = str(ex)
             if reason in ("quotaExceeded", "dailyLimitExceeded"):
@@ -260,6 +276,8 @@ def upload(video: Path, meta: dict, progress: Callable[[float, str], None],
                 progress(-1, f"výpadek spojení, zkouším znovu ({retries}/5)...")
                 time.sleep(2 ** retries)
                 continue
+            if _error_reason(ex) in QUOTA_REASONS:
+                raise QuotaError(_api_error(ex))
             raise YouTubeError(_api_error(ex))
 
     vid = resp["id"]
