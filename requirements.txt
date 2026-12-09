@@ -1,5 +1,5 @@
-# Karaoke studio - Python balíčky (venv: C:\_MAIN\Programovani\Python\.venv)
-#   uv pip install --python ..\.venv\Scripts\python.exe -r requirements.txt
+# Karaoke Maker - Python balíčky (postup instalace je v README.md)
+#   pip install -r requirements.txt   (PyTorch s CUDA nainstaluj předem, viz README)
 # Mimo Python: ffmpeg v PATH, Node.js (pro yt-dlp), Google Chrome (přihlášení k YouTube).
 # torch s CUDA instaluj podle https://pytorch.org (např. index cu128).
 

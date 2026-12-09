@@ -6,3 +6,4 @@ __pycache__/
 karaoke_gui.json
 youtube_client.json
 youtube_token.json
+.venv/
