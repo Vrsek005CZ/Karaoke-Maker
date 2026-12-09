@@ -53,6 +53,7 @@ DEFAULTS = {
     "demucs_model": "htdemucs_ft",
     "device": "auto",
     "res": "1920x1080",
+    "intro": 4,                 # nejkratší úvodní obrazovka (s); 0 = jen když je před zpěvem místo
     "auto_lyrics": True,
     "yt_cookies_browser": "",   # přihlášení pro stahování věkově omezených videí
     "yt_cookies_file": "",
@@ -268,7 +269,7 @@ class Api:
         cmd = [str(exe), "-u", str(HERE / "karaoke.py"), *paths,
                "-o", st["output"], "-w", st["work"], "--progress-json",
                "--whisper-model", st["whisper_model"], "--demucs-model", st["demucs_model"],
-               "--device", st["device"], "--res", st["res"]]
+               "--device", st["device"], "--res", st["res"], "--intro", str(st.get("intro", 4))]
         if st.get("lang"):
             cmd += ["--lang", st["lang"]]
         if opts.get("realign"):  # dočasování podle ručních kotev - jen text, bez videa

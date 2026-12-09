@@ -688,6 +688,8 @@ FONT_SIZE = 54
 SIDE_MARGIN = 70
 MIN_SCALE = 0.6                        # delší řádky se zmenší, pod tuhle mez se zalomí
 PRE_ROLL = 5.0                         # s předem se ukážou první řádky
+MIN_PRE_ROLL = 2.0                     # ...nejméně, když je potřeba místo na úvodní obrazovku
+INTRO_MIN = 4.0                        # výchozí nejkratší úvodní obrazovka (--intro)
 FADE = 250                             # ms
 
 SUNG = "FFC845"      # zlatá - už zazpívané
@@ -781,7 +783,18 @@ INDICATOR_Y = 0.815                    # "♪ instrumentál ♪" + ubývající 
 MIN_BREAK = 8.0                         # od kolika s pauzy ukázat ukazatel
 
 
-def build_ass(lines, title: str, duration: float, thumb: bool, singers=None):
+def intro_lead(lines, intro_min: float) -> float:
+    """
+    Kolik s ticha s úvodní obrazovkou předsadit před písničku, aby se úvod
+    (intro_min s) vešel před první řádky, i když zpěv začíná hned. 0 = netřeba.
+    """
+    if not lines or intro_min <= 0:
+        return 0.0
+    need = intro_min + 0.2 + MIN_PRE_ROLL
+    return round(max(0.0, need - lines[0][0]["start"]), 2)
+
+
+def build_ass(lines, title: str, duration: float, thumb: bool, singers=None, intro_min: float = 0.0):
     """
     4 řádky pod sebou na pevných pozicích. Jakmile se začne zpívat řádek i,
     řádek i-2 (už dozpívaný) se na své pozici vymění za řádek i+2.
@@ -842,10 +855,15 @@ def build_ass(lines, title: str, duration: float, thumb: bool, singers=None):
     starts = [ln[0]["start"] for ln in lines]
     ends = [ln[-1]["end"] for ln in lines]
 
+    # první řádky se ukážou PRE_ROLL s předem; když by tím nezbylo místo na úvodní
+    # obrazovku (intro_min s), předstih se zkrátí, nejvýš na MIN_PRE_ROLL
+    first = starts[0] - PRE_ROLL
+    if intro_min > 0:
+        first = max(first, min(intro_min + 0.2, starts[0] - MIN_PRE_ROLL))
     appear = []
     for i in range(n):
         if i < SLOTS:
-            a = starts[0] - PRE_ROLL
+            a = first
         else:  # nahradí řádek i-SLOTS ve chvíli, kdy se začne zpívat řádek i-2
             a = max(starts[i - 2], ends[i - SLOTS] + 0.3)
         appear.append(max(0.0, min(a, starts[i] - 0.3)))
@@ -1042,7 +1060,8 @@ def video_codec() -> list:
 
 
 def render(inst: Path, ass_path: Path, out: Path, res: str, cover=None, intro_end=None,
-           duration: float = 0.0):
+           duration: float = 0.0, lead: float = 0.0):
+    """duration = délka celého videa; lead = s ticha s úvodem před začátkem písničky."""
     stage(3, "render", "renderuju video (ffmpeg)...")
     work = ass_path.parent
     W, H = (int(x) for x in res.lower().split("x"))
@@ -1078,8 +1097,12 @@ def render(inst: Path, ass_path: Path, out: Path, res: str, cover=None, intro_en
     # sežere všechnu paměť. ~25 snímků/s místo toho dává overlap (44100/(4096*0.43)).
     sw, sh = W // 2, int(H * SPECTRUM_H)
     r, g, b = (int(SUNG[k:k + 2], 16) for k in (0, 2, 4))
-    graph = [
-        f"[1:a]aformat=channel_layouts=mono,showfreqs=s={sw}x{sh * 2}:mode=bar:ascale=log"
+    graph, aud_sp, aud_out = [], "[1:a]", "1:a"
+    if lead > 0:  # písnička začne až po úvodní obrazovce
+        graph.append(f"[1:a]adelay=delays={int(round(lead * 1000))}:all=1,asplit=2[asp][aout]")
+        aud_sp, aud_out = "[asp]", "[aout]"
+    graph += [
+        f"{aud_sp}aformat=channel_layouts=mono,showfreqs=s={sw}x{sh * 2}:mode=bar:ascale=log"
         f":fscale=log:win_size=4096:overlap=0.57:averaging=3:colors=white,"
         f"crop={sw}:{sh}:0:0,format=gray,split[l][rr]",
         "[l]hflip[lf]",
@@ -1122,7 +1145,7 @@ def render(inst: Path, ass_path: Path, out: Path, res: str, cover=None, intro_en
         ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1",
          *bg_input, "-i", str(inst.resolve()), *thumb_input,
          "-filter_complex", ";".join(graph),
-         "-map", "[v]", "-map", "1:a",
+         "-map", "[v]", "-map", aud_out,
          "-shortest", *codec, "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
          str(out.resolve())],
         on_line, cwd=work,
@@ -1240,8 +1263,15 @@ def process(song: Song, args, device: str):
         duration = 0.0
     cover = find_cover(song, vocals.parent)
     thumb = cover is not None and min(image_size(cover)) >= THUMB_MIN
-    ass, intro_end = build_ass(lines, name, duration, thumb, singers)
-    lrc = build_lrc(lines, name)
+    # zpěv začíná hned -> před písničku krátké ticho s úvodní obrazovkou (titulky se posunou)
+    lead = intro_lead(lines, args.intro)
+    if lead:
+        print(f"  zpěv začíná brzy - před písničku přidávám {lead:.1f} s s úvodní obrazovkou")
+    video_lines = [[{**w, "start": w["start"] + lead, "end": w["end"] + lead} for w in ln]
+                   for ln in lines] if lead else lines
+    ass, intro_end = build_ass(video_lines, name, duration + lead if duration else 0.0, thumb, singers,
+                               intro_min=args.intro)
+    lrc = build_lrc(lines, name)  # .lrc odpovídá původní nahrávce (bez předsazení)
 
     ass_path = work / "karaoke.ass"  # bezpečné jméno bez divných znaků (kvůli ffmpeg)
     ass_path.write_text(ass, encoding="utf-8")
@@ -1250,7 +1280,7 @@ def process(song: Song, args, device: str):
     if args.no_video:
         return None
     out = args.output / f"{name}_karaoke.mp4"
-    render(inst, ass_path, out, args.res, cover, intro_end, duration)
+    render(inst, ass_path, out, args.res, cover, intro_end, duration + lead if duration else 0.0, lead)
     return out
 
 
@@ -1269,6 +1299,9 @@ def main():
     p.add_argument("--demucs-model", default="htdemucs_ft", help="htdemucs_ft (lepší) / htdemucs (rychlejší)")
     p.add_argument("--device", default="auto", choices=["auto", "cuda", "cpu"])
     p.add_argument("--res", default="1920x1080", help="rozlišení videa")
+    p.add_argument("--intro", type=float, default=INTRO_MIN,
+                   help="nejkratší úvodní obrazovka v s; když zpěv začíná dřív, předsadí se ticho "
+                        "(0 = úvod jen když je před zpěvem místo, jako dřív)")
     p.add_argument("--max-words", type=int, default=8, help="max slov na řádek")
     p.add_argument("--max-chars", type=int, default=40, help="max znaků na řádek")
     p.add_argument("--no-video", action="store_true", help="jen titulky + instrumentálka")
