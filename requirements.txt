@@ -1,0 +1,27 @@
+# Karaoke studio - Python balíčky (venv: C:\_MAIN\Programovani\Python\.venv)
+#   uv pip install --python ..\.venv\Scripts\python.exe -r requirements.txt
+# Mimo Python: ffmpeg v PATH, Node.js (pro yt-dlp), Google Chrome (přihlášení k YouTube).
+# torch s CUDA instaluj podle https://pytorch.org (např. index cu128).
+
+# zpracování
+whisperx>=3.8
+demucs>=4.1
+torch>=2.8
+soundfile
+pillow
+requests
+
+# GUI
+pywebview>=6.2
+
+# stahování z YouTube - yt-dlp i jeho řešič JS výzev YouTube (bez něj: "Requested format is not available")
+# YouTube často mění ochranu -> při potížích aktualizuj:  uv pip install -U yt-dlp yt-dlp-ejs
+yt-dlp>=2026.12.6
+yt-dlp-ejs>=0.9
+
+# přihlášení přes Chrome (DevTools)
+websocket-client>=1.9
+
+# nahrávání na YouTube (YouTube Data API v3)
+google-api-python-client>=2.204
+google-auth-oauthlib>=1.5

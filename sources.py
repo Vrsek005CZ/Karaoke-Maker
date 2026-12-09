@@ -170,6 +170,9 @@ def friendly_error(ex: Exception) -> str:
     if "sign in to confirm you" in low and "bot" in low:
         return ("YouTube si myslí, že jsi robot - zapni v Nastavení → YouTube přihlášení "
                 "pro stahování, nebo to zkus za chvíli znovu.")
+    if "requested format is not available" in low or "n challenge solving failed" in low:
+        return ("YouTube nevydal žádný formát zvuku - nejspíš změnil ochranu a yt-dlp je potřeba aktualizovat: "
+                "uv pip install -U yt-dlp yt-dlp-ejs (ve venv projektu), pak restartuj aplikaci.")
     if "private video" in low:
         return "Video je soukromé."
     if "video unavailable" in low:
