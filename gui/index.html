@@ -367,6 +367,7 @@ function renderSongs() {
       </div>
       <div class="acts">
         <button class="small" data-act="lyrics" title="Dohledat / upravit text">Text</button>
+        <button class="small" data-act="timing" title="${s.lyrics && s.stems ? "Ručně upravit časování slov" : "Nejdřív písničku zpracuj"}" ${s.lyrics && s.stems ? "" : "disabled"}>Časování</button>
         <button class="small icon" data-act="play" title="Přehrát video" ${s.video ? "" : "disabled"}>▶</button>
         <button class="small icon" data-act="folder" title="Ukázat ve složce">📂</button>
         ${s.extra ? `<button class="small icon danger" data-act="remove" title="Odebrat ze seznamu">✕</button>` : ""}
@@ -385,6 +386,10 @@ $("#songs").addEventListener("click", async e => {
     S.selected.has(s.key) ? S.selected.delete(s.key) : S.selected.add(s.key);
     renderSongs();
   } else if (act === "lyrics") openLyrics(s);
+  else if (act === "timing") {
+    const r = await api.open_editor(s.key);
+    if (r.error) jobMsg(r.error, true);
+  }
   else if (act === "play") api.open_path(s.video);
   else if (act === "folder") api.show_in_folder(s.video || s.audio);
   else if (act === "remove") { S.selected.delete(s.key); S.songs = await api.remove_extra(s.key); renderSongs(); }
@@ -414,13 +419,18 @@ $("#btnStart").onclick = async () => {
   const keys = S.songs.filter(s => S.selected.has(s.key)).map(s => s.key);
   const res = await api.start(keys, { rerender: $("#optRerender").checked, force: $("#optForce").checked });
   if (res.error) return jobMsg(res.error, true);
+};
+
+// úloha spuštěná odkudkoliv (i z editoru časování)
+function onJobStarted(d) {
   S.running = true;
   S.status = {};
-  for (const s of S.songs) if (S.selected.has(s.key)) S.status[s.name] = { cls: "", text: "čeká" };
-  S.job = { i: 0, total: keys.length, name: "", stage: null, pct: null };
+  const keys = new Set(d.keys);
+  for (const s of S.songs) if (keys.has(s.key)) S.status[s.name] = { cls: "", text: "čeká" };
+  S.job = { i: 0, total: d.keys.length, name: "", stage: null, pct: null };
   jobMsg("");
   renderSongs(); renderJob();
-};
+}
 $("#btnCancel").onclick = () => api.cancel();
 
 function jobMsg(text, err) { $("#jobMsg").textContent = text; $("#jobMsg").classList.toggle("err", !!err); }
@@ -642,6 +652,8 @@ window.onBackend = batch => {
     if (kind === "log") log(data);
     else if (kind === "job") { onJob(data); job = true; }
     else if (kind === "exit") onExit(data.code);
+    else if (kind === "job_started") onJobStarted(data);
+    else if (kind === "songs_changed") loadSongs();
     else if (kind === "dl") dlProgress(data.pct, data.msg);
     else if (kind === "dl_done") onDlDone(data);
   }

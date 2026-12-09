@@ -4,21 +4,32 @@ karaoke_gui.py - grafické rozhraní ke karaoke.py.
 
   python karaoke_gui.py
 
-Okno (pywebview) s HTML rozhraním v gui/index.html. Samotné zpracování běží
-jako samostatný proces "karaoke.py ... --progress-json": GUI čte jeho průběh,
-dá se kdykoliv zrušit a po skončení se uvolní paměť grafické karty.
+Okno (pywebview) s HTML rozhraním v gui/index.html, editor časování v
+gui/editor.html (vlastní okno). Stránky i zvuk pro editor servíruje malý
+lokální HTTP server (jen 127.0.0.1, náhodný token v adrese).
+
+Samotné zpracování běží jako samostatný proces "karaoke.py ... --progress-json":
+GUI čte jeho průběh, dá se kdykoliv zrušit a po skončení se uvolní paměť grafické karty.
+
+Editor časování ukládá do work/<název>/lyrics.json s "manual": true (karaoke.py
+pak ruční časování sám nepřepíše). Původní automatické časování se schová do
+lyrics.auto.json, rozpracované neuložené změny do lyrics.draft.json.
 """
 
 import json
+import mimetypes
 import os
 import queue
 import re
+import secrets
 import shutil
 import subprocess
 import sys
 import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 import webview
 
@@ -69,6 +80,8 @@ class Api:
         self._downloading = False
         self._events = queue.Queue()
         self._window = None
+        self._editor = None        # okno editoru časování
+        self._base = ""            # http://127.0.0.1:<port>/<token>
         threading.Thread(target=self._pusher, daemon=True).start()
 
     # ------------------------------------------------------------ události -> JS
@@ -245,6 +258,8 @@ class Api:
                                       stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                       creationflags=NO_WINDOW)
         self._current = None
+        self._push("job_started", {"keys": [k for k in keys if k in self._songs],
+                                   "rerender": bool(opts.get("rerender"))})
         self._push("log", "> " + subprocess.list2cmdline(cmd[1:]))
         threading.Thread(target=self._reader, args=(self._proc,), daemon=True).start()
         return {"ok": True}
@@ -379,16 +394,217 @@ class Api:
         path = sources.save_lyrics(s.audio, s.txt, s.lrc, text, lrc or None)
         return {"ok": True, "path": str(path)}
 
+    # ------------------------------------------------------------ editor časování
+
+    def _song_work(self, key: str):
+        """-> (Song, pracovní složka) nebo None"""
+        if key not in self._songs:
+            self._scan()
+        if key not in self._songs:
+            return None
+        s = self._songs[key][0]
+        return s, Path(self._settings["work"]) / s.name
+
+    def open_editor(self, key: str):
+        sw = self._song_work(key)
+        if sw is None:
+            return {"error": "Písnička nenalezena."}
+        s, work = sw
+        missing = [f for f in ("vocals.wav", "no_vocals.wav", "lyrics.json") if not (work / f).exists()]
+        if missing:
+            return {"error": "Nejdřív písničku zpracuj (chybí " + ", ".join(missing) + ")."}
+        url = f"{self._base}/gui/editor.html?key={quote(key)}"
+        title = f"Časování · {s.name}"
+        if self._editor is not None:
+            self._editor.load_url(url)
+            self._editor.set_title(title)
+            self._editor.restore()
+            self._editor.show()
+        else:
+            self._editor = webview.create_window(title, url, js_api=self, width=1400, height=920,
+                                                 min_size=(1000, 680), background_color="#120a24")
+
+            def on_closed():
+                self._editor = None
+
+            self._editor.events.closed += on_closed
+        return {"ok": True}
+
+    @staticmethod
+    def _lines_of(data: dict) -> list:
+        """Řádky přesně tak, jak je skládá karaoke.process()."""
+        if data.get("source"):
+            return [seg["words"] for seg in data["segments"] if seg["words"]]
+        return karaoke.split_lines(data["segments"])
+
+    @staticmethod
+    def _clean_lines(lines) -> list:
+        out = []
+        for line in lines or []:
+            words = []
+            for w in line or []:
+                text = str(w.get("word", "")).strip()
+                try:
+                    a, b = float(w["start"]), float(w["end"])
+                except (KeyError, TypeError, ValueError):
+                    continue
+                if text:
+                    words.append({"word": text, "start": round(max(0.0, a), 3),
+                                  "end": round(max(a + 0.01, b), 3)})
+            if words:
+                out.append(words)
+        return out
+
+    def timing_load(self, key: str):
+        sw = self._song_work(key)
+        if sw is None:
+            return {"error": "Písnička nenalezena."}
+        s, work = sw
+        lj, draft = work / "lyrics.json", work / "lyrics.draft.json"
+        if not lj.exists():
+            return {"error": "Chybí lyrics.json - nejdřív písničku zpracuj."}
+        data = json.loads(lj.read_text(encoding="utf-8"))
+        lines, from_draft = self._lines_of(data), False
+        if draft.exists() and draft.stat().st_mtime > lj.stat().st_mtime:
+            try:
+                lines, from_draft = json.loads(draft.read_text(encoding="utf-8"))["lines"], True
+            except Exception:
+                pass
+        k = quote(key)
+        return {
+            "name": s.name, "lines": lines, "draft": from_draft,
+            "manual": bool(data.get("manual")), "has_auto": (work / "lyrics.auto.json").exists(),
+            "audio": {"vocals": f"{self._base}/audio?key={k}&track=vocals",
+                      "inst": f"{self._base}/audio?key={k}&track=inst"},
+        }
+
+    def timing_draft(self, key: str, lines):
+        sw = self._song_work(key)
+        if sw is not None:
+            (sw[1] / "lyrics.draft.json").write_text(
+                json.dumps({"lines": self._clean_lines(lines)}, ensure_ascii=False), encoding="utf-8")
+        return {"ok": True}
+
+    def timing_discard(self, key: str):
+        sw = self._song_work(key)
+        if sw is not None:
+            (sw[1] / "lyrics.draft.json").unlink(missing_ok=True)
+        return self.timing_load(key)
+
+    def timing_save(self, key: str, lines):
+        sw = self._song_work(key)
+        if sw is None:
+            return {"error": "Písnička nenalezena."}
+        s, work = sw
+        lines = self._clean_lines(lines)
+        if not lines:
+            return {"error": "Žádný text k uložení."}
+        lj = work / "lyrics.json"
+        old = json.loads(lj.read_text(encoding="utf-8")) if lj.exists() else {}
+        if lj.exists() and not old.get("manual"):  # automatické časování si schovej
+            shutil.copyfile(lj, work / "lyrics.auto.json")
+        data = {
+            "language": old.get("language"),
+            "source": old.get("source") or "ruční úprava",  # řádky se pak berou tak, jak jsou
+            "rules": old.get("rules"), "anchors": old.get("anchors"),
+            "manual": True,
+            "segments": [{"start": ln[0]["start"], "end": ln[-1]["end"],
+                          "text": " ".join(w["word"] for w in ln), "words": ln} for ln in lines],
+        }
+        lj.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+        (work / "lyrics.draft.json").unlink(missing_ok=True)
+        self._push("songs_changed")
+        self._push("log", f"Časování uloženo: {s.name}")
+        return {"ok": True}
+
+    def timing_reset(self, key: str):
+        """Zahodí ruční časování a vrátí automatické (lyrics.auto.json)."""
+        sw = self._song_work(key)
+        if sw is None:
+            return {"error": "Písnička nenalezena."}
+        work = sw[1]
+        auto = work / "lyrics.auto.json"
+        if not auto.exists():
+            return {"error": "Automatické časování není uložené."}
+        shutil.copyfile(auto, work / "lyrics.json")
+        auto.unlink()
+        (work / "lyrics.draft.json").unlink(missing_ok=True)
+        self._push("songs_changed")
+        return self.timing_load(key)
+
+    def _audio_file(self, key: str, track: str):
+        sw = self._song_work(key)
+        if sw is None:
+            return None
+        f = sw[1] / {"vocals": "vocals.wav", "inst": "no_vocals.wav"}.get(track, "")
+        return f if f.is_file() else None
+
+
+# ---------------------------------------------------------------- lokální HTTP server
+
+def make_server(api: Api):
+    """Servíruje gui/ a zvukové stopy pro editor. Jen 127.0.0.1 a s tajným tokenem v cestě."""
+    token = secrets.token_urlsafe(16)
+    gui_dir = (HERE / "gui").resolve()
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def send_file(self, path: Path, ctype: str):
+            size = path.stat().st_size
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(size))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            with open(path, "rb") as f:
+                shutil.copyfileobj(f, self.wfile, 1 << 20)
+
+        def do_GET(self):
+            url = urlsplit(self.path)
+            parts = url.path.split("/", 2)  # ["", token, zbytek]
+            if len(parts) < 3 or not secrets.compare_digest(parts[1], token):
+                return self.send_error(404)
+            rest = unquote(parts[2])
+            try:
+                if rest.startswith("gui/"):
+                    f = (gui_dir / rest[4:]).resolve()
+                    if gui_dir in f.parents and f.is_file():
+                        ctype = mimetypes.guess_type(f.name)[0] or "application/octet-stream"
+                        if ctype.startswith("text/") or ctype.endswith("javascript"):
+                            ctype += "; charset=utf-8"
+                        return self.send_file(f, ctype)
+                elif rest == "audio":
+                    q = parse_qs(url.query)
+                    f = api._audio_file(q.get("key", [""])[0], q.get("track", [""])[0])
+                    if f is not None:
+                        return self.send_file(f, "audio/wav")
+            except (ConnectionError, OSError):
+                return
+            self.send_error(404)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return f"http://127.0.0.1:{server.server_address[1]}/{token}"
+
 
 def main():
     api = Api()
-    window = webview.create_window("Karaoke studio", str(HERE / "gui" / "index.html"), js_api=api,
+    api._base = make_server(api)
+    window = webview.create_window("Karaoke studio", f"{api._base}/gui/index.html", js_api=api,
                                    width=1180, height=860, min_size=(860, 600),
                                    background_color="#120a24")
     api._window = window
 
     def on_closing():
         api.cancel()
+        if api._editor is not None:
+            try:
+                api._editor.destroy()
+            except Exception:
+                pass
 
     window.events.closing += on_closing
     webview.start(debug="--debug" in sys.argv)

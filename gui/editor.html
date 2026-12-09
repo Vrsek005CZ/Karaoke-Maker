@@ -1,0 +1,1133 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<title>Časování</title>
+<style>
+  :root {
+    --bg: #120a24;
+    --bg2: #1b1033;
+    --card: #21153d;
+    --card2: #2a1c4b;
+    --line: #3a2a62;
+    --text: #f4f2fa;
+    --muted: #a99cc9;
+    --gold: #ffc845;
+    --gold-dim: #ffc84533;
+    --green: #6fdc8c;
+    --red: #ff6b7a;
+    --blue: #4fd8ff;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    font-family: "Segoe UI", system-ui, sans-serif; font-size: 14px; color: var(--text);
+    background: var(--bg); display: flex; flex-direction: column; user-select: none; overflow: hidden;
+  }
+  header, .toolbar { display: flex; align-items: center; gap: 8px; padding: 10px 18px; }
+  header { border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 16px; margin: 0; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  header h1 span { color: var(--gold); }
+  .spacer { flex: 1; }
+  .toolbar { border-bottom: 1px solid var(--line); background: #170d2c; flex-wrap: wrap; gap: 8px 14px; }
+  .group { display: flex; align-items: center; gap: 6px; }
+  .sep { width: 1px; height: 22px; background: var(--line); }
+
+  button {
+    font: inherit; color: var(--text); background: var(--card2); border: 1px solid var(--line);
+    border-radius: 8px; padding: 6px 11px; cursor: pointer; white-space: nowrap;
+    transition: background .12s, border-color .12s, opacity .12s;
+  }
+  button:hover:not(:disabled) { background: #362561; border-color: #574089; }
+  button:disabled { opacity: .4; cursor: default; }
+  button.primary { background: var(--gold); color: #1d0f3a; border-color: var(--gold); font-weight: 700; }
+  button.primary:hover:not(:disabled) { background: #ffd56f; border-color: #ffd56f; }
+  button.small { padding: 3px 8px; font-size: 12.5px; border-radius: 6px; }
+  button.on { background: var(--gold-dim); border-color: var(--gold); color: var(--gold); }
+  button.play { width: 42px; font-size: 15px; }
+  input[type=text], input[type=number], select {
+    font: inherit; color: var(--text); background: var(--bg2); border: 1px solid var(--line);
+    border-radius: 7px; padding: 5px 8px; outline: none;
+  }
+  input:focus, select:focus { border-color: var(--gold); }
+  input[type=number] { width: 92px; }
+  input[type=range] { accent-color: var(--gold); width: 90px; }
+  input[type=checkbox] { accent-color: var(--gold); }
+  label { color: var(--muted); font-size: 12.5px; display: inline-flex; align-items: center; gap: 5px; }
+  .time { font: 600 15px Consolas, monospace; color: var(--gold); min-width: 150px; }
+  .status { font-size: 12.5px; color: var(--muted); white-space: nowrap; }
+  .status.dirty { color: var(--gold); }
+
+  /* náhled */
+  .preview {
+    height: 150px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+    background: radial-gradient(700px 200px at 50% 50%, #3b104655, transparent 70%), #160c2b;
+    border-bottom: 1px solid var(--line); overflow: hidden; padding: 0 30px;
+  }
+  .pv { font-weight: 700; text-align: center; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  .pv.side { font-size: 17px; color: #f4f2fa66; }
+  .pv.cur { font-size: 30px; color: var(--text); text-shadow: 0 2px 6px #0008; }
+  .pv .w { padding: 0 .12em; }
+  .pv .w.sung { color: var(--gold); }
+  .pv .w.now {
+    background: linear-gradient(90deg, var(--gold) var(--p), var(--text) var(--p));
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+
+  /* časová osa */
+  .tl-wrap { position: relative; border-bottom: 1px solid var(--line); background: #0e071d; }
+  #tl { display: block; width: 100%; height: 226px; cursor: crosshair; }
+  #scroll { width: 100%; display: block; margin: 0; height: 14px; accent-color: #574089; }
+  .loading {
+    position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 10px; background: #0e071dee; color: var(--muted); z-index: 2;
+  }
+  .bar { width: 320px; height: 6px; background: var(--bg2); border-radius: 99px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; width: 0; background: var(--gold); transition: width .2s; }
+
+  /* dole: řádky + panel */
+  .bottom { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 390px; }
+  .lines { overflow-y: auto; padding: 8px 10px 30px; border-right: 1px solid var(--line); }
+  .ln { display: grid; grid-template-columns: 34px 70px minmax(0, 1fr); gap: 8px; padding: 5px 8px; border-radius: 8px; align-items: baseline; }
+  .ln:hover { background: #ffffff08; }
+  .ln.cur { background: #ffffff0d; }
+  .ln.selline { background: var(--gold-dim); }
+  .ln.tapnext { outline: 1px dashed var(--blue); }
+  .ln .no { color: var(--muted); font-size: 12px; text-align: right; }
+  .ln .t { color: var(--muted); font: 12px Consolas, monospace; cursor: pointer; }
+  .ln .ws { line-height: 1.75; }
+  .ln .wd { padding: 1px 4px; border-radius: 5px; cursor: pointer; }
+  .ln .wd:hover { background: #ffffff14; }
+  .ln .wd.sel { background: var(--gold); color: #1d0f3a; }
+  .ln .wd.now { color: var(--gold); }
+  .ln .wd.tapnext { outline: 1px dashed var(--blue); }
+
+  .panel { overflow-y: auto; padding: 12px 16px 20px; display: flex; flex-direction: column; gap: 14px; }
+  .panel h3 { margin: 0 0 8px; font-size: 11.5px; text-transform: uppercase; letter-spacing: 1.1px; color: var(--muted); font-weight: 600; }
+  .fields { display: grid; grid-template-columns: 58px minmax(0, 1fr) auto; gap: 6px 8px; align-items: center; }
+  .fields input[type=text] { width: 100%; }
+  .nudge { display: grid; grid-template-columns: 92px repeat(4, 1fr); gap: 5px; align-items: center; }
+  .nudge span { font-size: 12.5px; color: var(--muted); }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .seg button { border: 0; border-radius: 0; padding: 5px 11px; }
+  .seg button + button { border-left: 1px solid var(--line); }
+  .tapbtn { width: 100%; padding: 14px; font-size: 16px; font-weight: 700; }
+  .tapbtn.active { background: var(--blue); color: #08202a; border-color: var(--blue); }
+  .hint { font-size: 12px; color: var(--muted); line-height: 1.55; }
+  .keys { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; font-size: 12px; color: var(--muted); }
+  kbd { font: 11px Consolas, monospace; background: #ffffff12; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; color: var(--text); white-space: nowrap; }
+
+  .modal-bg { position: fixed; inset: 0; background: #07031099; display: none; align-items: center; justify-content: center; z-index: 10; }
+  .modal-bg.show { display: flex; }
+  .modal { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; width: min(460px, 90vw); box-shadow: 0 20px 60px #0008; }
+  .modal p { margin: 0 0 16px; line-height: 1.5; }
+  .modal .row { justify-content: flex-end; }
+  .toast {
+    position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); background: var(--card2); border: 1px solid var(--line);
+    padding: 9px 16px; border-radius: 10px; box-shadow: 0 10px 30px #0008; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 20;
+  }
+  .toast.show { opacity: 1; }
+  .toast.err { border-color: var(--red); color: var(--red); }
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-thumb { background: #3a2a62; border-radius: 99px; border: 2px solid transparent; background-clip: padding-box; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Časování · <span id="name">…</span></h1>
+  <span class="status" id="status"></span>
+  <div class="spacer"></div>
+  <button id="btnUndo" title="Zpět (Ctrl+Z)">↶</button>
+  <button id="btnRedo" title="Znovu (Ctrl+Y)">↷</button>
+  <button id="btnDiscard" title="Zahodit neuložené změny a načíst uložené časování">Zahodit změny</button>
+  <button id="btnReset" title="Vrátit automatické časování z WhisperX (ruční úpravy se smažou)">Automatické časování</button>
+  <button id="btnSave" title="Uložit (Ctrl+S)">Uložit</button>
+  <button class="primary" id="btnSaveRender">Uložit a vyrenderovat</button>
+</header>
+
+<div class="toolbar">
+  <div class="group">
+    <button class="play" id="btnPlay" title="Přehrát / pozastavit (mezerník)">▶</button>
+    <span class="time" id="time">0:00.00 / 0:00</span>
+  </div>
+  <div class="sep"></div>
+  <div class="group">
+    <label>Rychlost
+      <select id="rate"><option value="1">100 %</option><option value="0.75">75 %</option><option value="0.5">50 %</option></select>
+    </label>
+  </div>
+  <div class="group">
+    <label title="Hlasitost zpěvu">Zpěv <input type="range" id="volVoc" min="0" max="1.5" step="0.05" value="1"></label>
+    <label title="Hlasitost hudby">Hudba <input type="range" id="volInst" min="0" max="1.5" step="0.05" value="0.35"></label>
+  </div>
+  <div class="sep"></div>
+  <div class="group">
+    <label>Zoom <input type="range" id="zoom" min="20" max="800" step="1" value="140"></label>
+    <label><input type="checkbox" id="follow" checked> sledovat přehrávání</label>
+  </div>
+</div>
+
+<div class="preview">
+  <div class="pv side" id="pvPrev">&nbsp;</div>
+  <div class="pv cur" id="pvCur">&nbsp;</div>
+  <div class="pv side" id="pvNext">&nbsp;</div>
+</div>
+
+<div class="tl-wrap">
+  <canvas id="tl"></canvas>
+  <input type="range" id="scroll" min="0" max="1000" step="0.01" value="0">
+  <div class="loading" id="loading">
+    <div id="loadMsg">Načítám zvuk…</div>
+    <div class="bar"><i id="loadBar"></i></div>
+  </div>
+</div>
+
+<div class="bottom">
+  <div class="lines" id="lines"></div>
+  <div class="panel">
+    <section>
+      <h3>Vybrané slovo</h3>
+      <div class="fields">
+        <span class="hint">Text</span><input type="text" id="wText" spellcheck="false"><button class="small" id="btnDel" title="Smazat slovo (Delete)">Smazat</button>
+        <span class="hint">Začátek</span><input type="number" id="wStart" step="0.01" min="0"><button class="small" id="btnSetStart" title="Začátek = pozice přehrávání (Z)">= ▶ (Z)</button>
+        <span class="hint">Konec</span><input type="number" id="wEnd" step="0.01" min="0"><button class="small" id="btnSetEnd" title="Konec = pozice přehrávání (X)">= ▶ (X)</button>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button class="small" id="btnPlayWord" title="Přehrát od vybraného slova (Enter)">▶ od slova</button>
+        <button class="small" id="btnSplit" title="Nový řádek začne tímto slovem">Rozdělit řádek zde</button>
+        <button class="small" id="btnMerge" title="Připojit tento řádek k předchozímu">Spojit s předchozím</button>
+      </div>
+    </section>
+
+    <section>
+      <h3>Posunout</h3>
+      <div class="nudge" id="nudge">
+        <span>slovo</span>
+        <button class="small" data-n="word" data-d="-0.1">−100</button><button class="small" data-n="word" data-d="-0.02">−20</button>
+        <button class="small" data-n="word" data-d="0.02">+20</button><button class="small" data-n="word" data-d="0.1">+100</button>
+        <span>řádek</span>
+        <button class="small" data-n="line" data-d="-0.1">−100</button><button class="small" data-n="line" data-d="-0.02">−20</button>
+        <button class="small" data-n="line" data-d="0.02">+20</button><button class="small" data-n="line" data-d="0.1">+100</button>
+        <span>vše odsud</span>
+        <button class="small" data-n="rest" data-d="-0.1">−100</button><button class="small" data-n="rest" data-d="-0.02">−20</button>
+        <button class="small" data-n="rest" data-d="0.02">+20</button><button class="small" data-n="rest" data-d="0.1">+100</button>
+      </div>
+      <div class="hint" style="margin-top:4px">v milisekundách · „vše odsud“ posune vybrané slovo i všechno za ním</div>
+    </section>
+
+    <section>
+      <h3>Ťukání do rytmu</h3>
+      <div class="row">
+        <div class="seg" id="tapMode">
+          <button data-m="off" class="on">Vypnuto</button><button data-m="lines">Po řádcích</button><button data-m="words">Po slovech</button>
+        </div>
+      </div>
+      <div id="tapBox" style="display:none; margin-top:10px">
+        <div class="hint" id="tapHelp"></div>
+        <div class="row" style="margin:8px 0">
+          <label id="tapRestLbl"><input type="checkbox" id="tapRest" checked> posunout i další řádky</label>
+          <label title="Kladné = ťukáš pozdě (posune časy dřív)">zpoždění ťuknutí <input type="number" id="tapComp" value="60" step="10" style="width:64px"> ms</label>
+        </div>
+        <div class="row" style="margin-bottom:8px">
+          <button class="small" id="btnTapFrom">▶ od kurzoru (−3 s)</button>
+        </div>
+        <button class="tapbtn" id="tapBtn">ŤUK  (K)</button>
+      </div>
+    </section>
+
+    <section>
+      <h3>Klávesy</h3>
+      <div class="keys">
+        <kbd>Mezerník</kbd><span>přehrát / pozastavit</span>
+        <kbd>Enter</kbd><span>přehrát od vybraného slova</span>
+        <kbd>← →</kbd><span>předchozí / další slovo (se Shiftem řádek)</span>
+        <kbd>A D</kbd><span>posun slova ∓20 ms (se Shiftem 100 ms)</span>
+        <kbd>Q E</kbd><span>posun řádku ∓20 ms (se Shiftem 100 ms)</span>
+        <kbd>Z X</kbd><span>začátek / konec slova = pozice přehrávání</span>
+        <kbd>K</kbd><span>ťuknutí (v režimu ťukání)</span>
+        <kbd>Delete</kbd><span>smazat slovo</span>
+        <kbd>Ctrl+Z / Y</kbd><span>zpět / znovu</span>
+        <kbd>Ctrl+S</kbd><span>uložit</span>
+        <kbd>kolečko</kbd><span>posun osy · s Ctrl zoom</span>
+      </div>
+      <div class="hint" style="margin-top:8px">
+        Na ose: táhni slovo pro posun, jeho okraj pro změnu začátku/konce, pruh řádku pro posun celého řádku.
+        Klik do vlny přesune přehrávání.
+      </div>
+    </section>
+  </div>
+</div>
+
+<div class="modal-bg" id="ask"><div class="modal"><p id="askText"></p><div class="row" id="askBtns"></div></div></div>
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const KEY = new URLSearchParams(location.search).get("key");
+const fmt = (t, cs = true) => {
+  t = Math.max(0, t || 0);
+  const m = Math.floor(t / 60), s = t - m * 60;
+  return `${m}:${cs ? s.toFixed(2).padStart(5, "0") : String(Math.floor(s)).padStart(2, "0")}`;
+};
+let api;
+
+// ---------------------------------------------------------------- stav
+
+const E = {
+  name: "", lines: [], dur: 0,
+  sel: { li: 0, wi: 0 },
+  dirty: false, hist: [], redo: [],
+  pps: 140, view: 0, follow: true,
+  tap: "off", tapHeld: null,
+  hasAuto: false,
+};
+const A = {
+  ctx: null, bufs: {}, gains: {}, srcs: [],
+  playing: false, t0ctx: 0, t0pos: 0, pos: 0, rate: 1,
+  peaks: null, peaksRate: 200, peakMax: 1,
+};
+
+// ---------------------------------------------------------------- pomocné
+
+function word(li, wi) { return E.lines[li]?.[wi]; }
+function flatIndex(li, wi) { let n = 0; for (let k = 0; k < li; k++) n += E.lines[k].length; return n + wi; }
+function prevPos(li, wi) {
+  if (wi > 0) return { li, wi: wi - 1 };
+  for (let k = li - 1; k >= 0; k--) if (E.lines[k].length) return { li: k, wi: E.lines[k].length - 1 };
+  return null;
+}
+function nextPos(li, wi) {
+  if (wi + 1 < E.lines[li].length) return { li, wi: wi + 1 };
+  for (let k = li + 1; k < E.lines.length; k++) if (E.lines[k].length) return { li: k, wi: 0 };
+  return null;
+}
+function lineStart(li) { return E.lines[li][0].start; }
+function lineEnd(li) { return E.lines[li][E.lines[li].length - 1].end; }
+function lineAt(t) {
+  let cur = -1;
+  for (let i = 0; i < E.lines.length; i++) { if (lineStart(i) <= t) cur = i; else break; }
+  return cur;
+}
+const snapshot = () => JSON.stringify(E.lines);
+
+function commit(before) {
+  E.hist.push(before);
+  if (E.hist.length > 300) E.hist.shift();
+  E.redo = [];
+  markDirty();
+}
+function change(fn, structural = false) {
+  const before = snapshot();
+  fn();
+  commit(before);
+  if (structural) renderLines(); else refreshLineTimes();
+  refreshPanel(); needDraw();
+}
+
+let draftTimer = null;
+function markDirty() {
+  E.dirty = true;
+  updateStatus();
+  clearTimeout(draftTimer);
+  draftTimer = setTimeout(() => api.timing_draft(KEY, E.lines), 1500);
+}
+function updateStatus() {
+  $("#status").textContent = E.dirty ? "● neuloženo" : "uloženo";
+  $("#status").classList.toggle("dirty", E.dirty);
+  $("#btnUndo").disabled = !E.hist.length;
+  $("#btnRedo").disabled = !E.redo.length;
+  $("#btnReset").disabled = !E.hasAuto;
+}
+
+function toast(text, err) {
+  const t = $("#toast");
+  t.textContent = text; t.classList.toggle("err", !!err); t.classList.add("show");
+  clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), err ? 5000 : 2500);
+}
+function ask(text, buttons) {
+  return new Promise(res => {
+    $("#askText").textContent = text;
+    $("#askBtns").innerHTML = "";
+    for (const [label, val, cls] of buttons) {
+      const b = document.createElement("button");
+      b.textContent = label; if (cls) b.className = cls;
+      b.onclick = () => { $("#ask").classList.remove("show"); res(val); };
+      $("#askBtns").appendChild(b);
+    }
+    $("#ask").classList.add("show");
+  });
+}
+
+// ---------------------------------------------------------------- zvuk
+
+async function fetchTrack(url, label, part) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`${label}: HTTP ${r.status}`);
+  const total = +r.headers.get("content-length") || 0;
+  const reader = r.body.getReader();
+  const chunks = []; let got = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value); got += value.length;
+    if (total) $("#loadBar").style.width = `${(part + got / total) * 45}%`;
+  }
+  const buf = new Uint8Array(got); let o = 0;
+  for (const c of chunks) { buf.set(c, o); o += c.length; }
+  $("#loadMsg").textContent = `Dekóduju ${label}…`;
+  return await A.ctx.decodeAudioData(buf.buffer);
+}
+
+async function loadAudio(urls) {
+  A.ctx = new AudioContext({ latencyHint: "interactive" });
+  for (const k of ["vocals", "inst"]) {
+    A.gains[k] = A.ctx.createGain();
+    A.gains[k].connect(A.ctx.destination);
+  }
+  setVolumes();
+  $("#loadMsg").textContent = "Načítám zpěv…";
+  A.bufs.vocals = await fetchTrack(urls.vocals, "zpěv", 0);
+  $("#loadMsg").textContent = "Načítám hudbu…";
+  A.bufs.inst = await fetchTrack(urls.inst, "hudbu", 1);
+  $("#loadBar").style.width = "95%";
+  E.dur = Math.max(A.bufs.vocals.duration, A.bufs.inst.duration);
+  computePeaks(A.bufs.vocals);
+}
+
+function computePeaks(buf) {
+  const rate = A.peaksRate, n = Math.ceil(buf.duration * rate);
+  const chs = []; for (let c = 0; c < buf.numberOfChannels; c++) chs.push(buf.getChannelData(c));
+  const step = buf.sampleRate / rate, out = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const a = Math.floor(i * step), b = Math.min(chs[0].length, Math.floor((i + 1) * step));
+    let m = 0;
+    for (let j = a; j < b; j++) {
+      let v = 0; for (const ch of chs) v += ch[j];
+      v = Math.abs(v);
+      if (v > m) m = v;
+    }
+    out[i] = m / chs.length;
+  }
+  const sorted = Float32Array.from(out).sort();
+  A.peakMax = sorted[Math.floor(sorted.length * 0.995)] || 1;
+  A.peaks = out;
+}
+
+function setVolumes() {
+  if (!A.ctx) return;
+  A.gains.vocals.gain.value = +$("#volVoc").value;
+  A.gains.inst.gain.value = +$("#volInst").value;
+}
+function latency() { return A.ctx ? (A.ctx.outputLatency || A.ctx.baseLatency || 0) : 0; }
+function rawNow() { return A.playing ? A.t0pos + (A.ctx.currentTime - A.t0ctx) * A.rate : A.pos; }
+// čas, který je právě slyšet (bez zpoždění zvukového výstupu)
+function now() { return A.playing ? Math.max(0, rawNow() - latency() * A.rate) : A.pos; }
+
+function stopSources() {
+  for (const s of A.srcs) { s.onended = null; try { s.stop(); } catch (e) {} }
+  A.srcs = [];
+}
+function play(from = A.pos) {
+  if (!A.ctx || !A.bufs.vocals || !A.bufs.inst) return;
+  stopSources();
+  from = clamp(from, 0, E.dur - 0.01);
+  A.ctx.resume();
+  for (const k of ["vocals", "inst"]) {
+    const s = A.ctx.createBufferSource();
+    s.buffer = A.bufs[k]; s.playbackRate.value = A.rate;
+    s.connect(A.gains[k]);
+    s.start(0, from);
+    A.srcs.push(s);
+  }
+  A.srcs[0].onended = () => { if (A.playing) { A.playing = false; A.pos = E.dur; updatePlayBtn(); } };
+  A.t0ctx = A.ctx.currentTime; A.t0pos = from; A.playing = true;
+  updatePlayBtn(); needDraw();
+}
+function pause() {
+  if (!A.playing) return;
+  A.pos = now();
+  A.playing = false;
+  stopSources();
+  updatePlayBtn(); needDraw();
+}
+function toggle() { A.playing ? pause() : play(A.pos >= E.dur - 0.05 ? 0 : A.pos); }
+function seek(t) {
+  t = clamp(t, 0, E.dur);
+  if (A.playing) play(t); else { A.pos = t; needDraw(); }
+}
+function updatePlayBtn() { $("#btnPlay").textContent = A.playing ? "❚❚" : "▶"; }
+
+// ---------------------------------------------------------------- časová osa (canvas)
+
+const cv = $("#tl"), g = cv.getContext("2d");
+const H = 226;
+const Y = { ruler: [0, 20], wave: [24, 132], lines: [138, 158], words: [[164, 190], [194, 220]] };
+let W = 800, drawPending = true;
+
+function resize() {
+  const dpr = window.devicePixelRatio || 1;
+  W = cv.clientWidth;
+  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  updateScroll(); needDraw();
+}
+window.addEventListener("resize", resize);
+
+const t2x = t => (t - E.view) * E.pps;
+const x2t = x => E.view + x / E.pps;
+function visibleSec() { return W / E.pps; }
+function setView(v) { E.view = clamp(v, 0, Math.max(0, E.dur - visibleSec() * 0.5)); updateScroll(); needDraw(); }
+function updateScroll() {
+  const s = $("#scroll");
+  s.max = Math.max(0, E.dur - visibleSec() * 0.5);
+  s.value = E.view;
+}
+function needDraw() { drawPending = true; }
+
+function wordRow(li, wi) { return Y.words[flatIndex(li, wi) % 2]; }
+
+function draw() {
+  g.clearRect(0, 0, W, H);
+  const t0 = E.view, t1 = x2t(W), ph = now();
+
+  // pravítko
+  g.fillStyle = "#170d2c"; g.fillRect(0, 0, W, Y.ruler[1]);
+  const steps = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60];
+  const step = steps.find(s => s * E.pps >= 70) || 60;
+  const minor = step / 5;
+  g.strokeStyle = "#3a2a62"; g.fillStyle = "#a99cc9"; g.font = "11px Segoe UI"; g.textBaseline = "middle";
+  g.beginPath();
+  for (let t = Math.floor(t0 / minor) * minor; t <= t1; t += minor) {
+    const x = Math.round(t2x(t)) + .5, major = Math.abs(t / step - Math.round(t / step)) < 1e-6;
+    g.moveTo(x, major ? 8 : 14); g.lineTo(x, Y.ruler[1]);
+    if (major) g.fillText(step < 1 ? fmt(t) : fmt(t, false), x + 4, 8);
+  }
+  g.stroke();
+
+  // vybrané slovo - zvýraznění přes vlnu
+  const sw = word(E.sel.li, E.sel.wi);
+  if (sw) {
+    g.fillStyle = "#ffc8451c";
+    g.fillRect(t2x(sw.start), Y.wave[0], Math.max(1, (sw.end - sw.start) * E.pps), Y.wave[1] - Y.wave[0]);
+  }
+
+  // vlna zpěvu
+  if (A.peaks) {
+    const mid = (Y.wave[0] + Y.wave[1]) / 2, half = (Y.wave[1] - Y.wave[0]) / 2 - 2;
+    const pr = A.peaksRate, pxPhead = t2x(ph);
+    for (let x = 0; x < W; x++) {
+      const i0 = Math.floor(x2t(x) * pr), i1 = Math.max(i0 + 1, Math.floor(x2t(x + 1) * pr));
+      if (i1 <= 0 || i0 >= A.peaks.length) continue;
+      let m = 0;
+      for (let i = Math.max(0, i0); i < Math.min(A.peaks.length, i1); i++) if (A.peaks[i] > m) m = A.peaks[i];
+      const h = Math.max(0.5, Math.sqrt(Math.min(1, m / A.peakMax)) * half);
+      g.fillStyle = x < pxPhead ? "#c9a24a" : "#8f77d6";
+      g.fillRect(x, mid - h, 1, h * 2);
+    }
+  }
+
+  // řádky
+  g.font = "600 11px Segoe UI";
+  for (let li = 0; li < E.lines.length; li++) {
+    const a = lineStart(li), b = lineEnd(li);
+    if (b < t0 || a > t1) continue;
+    const x1 = t2x(a), x2 = t2x(b);
+    const sel = li === E.sel.li;
+    g.fillStyle = sel ? "#ffc84555" : li % 2 ? "#4fd8ff26" : "#b28dff2e";
+    roundRect(x1, Y.lines[0], Math.max(2, x2 - x1), Y.lines[1] - Y.lines[0], 4); g.fill();
+    if (E.tap === "lines" && li === E.sel.li) { g.strokeStyle = "#4fd8ff"; g.setLineDash([4, 3]); g.stroke(); g.setLineDash([]); }
+    clipText(`${li + 1}  ${E.lines[li].map(w => w.word).join(" ")}`, x1 + 5, (Y.lines[0] + Y.lines[1]) / 2, x2 - x1 - 8,
+      sel ? "#ffe3a0" : "#d7ccf2");
+  }
+
+  // slova
+  g.font = "12.5px Segoe UI";
+  for (let li = 0; li < E.lines.length; li++) {
+    if (lineEnd(li) < t0 - 1 || lineStart(li) > t1 + 1) continue;
+    E.lines[li].forEach((w, wi) => {
+      if (w.end < t0 || w.start > t1) return;
+      const [ya, yb] = wordRow(li, wi);
+      const x1 = t2x(w.start), x2 = t2x(w.end);
+      const sel = li === E.sel.li && wi === E.sel.wi;
+      const playingNow = A.playing && ph >= w.start && ph < w.end;
+      g.fillStyle = sel ? "#ffc845" : playingNow ? "#7a5fd0" : li === E.sel.li ? "#4a3585" : "#3a2a68";
+      roundRect(x1, ya, Math.max(2, x2 - x1), yb - ya, 5); g.fill();
+      if (E.tap !== "off" && sel) { g.strokeStyle = "#4fd8ff"; g.lineWidth = 2; g.stroke(); g.lineWidth = 1; }
+      // úchyty na okrajích
+      g.fillStyle = sel ? "#1d0f3a88" : "#ffffff30";
+      g.fillRect(x1, ya + 6, 2, yb - ya - 12); g.fillRect(x2 - 2, ya + 6, 2, yb - ya - 12);
+      clipText(w.word, x1 + 5, (ya + yb) / 2, x2 - x1 - 8, sel ? "#1d0f3a" : "#f4f2fa");
+    });
+  }
+
+  // vodítka vybraného slova
+  if (sw) {
+    g.strokeStyle = "#ffc84599"; g.setLineDash([3, 3]);
+    for (const t of [sw.start, sw.end]) {
+      const x = Math.round(t2x(t)) + .5;
+      g.beginPath(); g.moveTo(x, Y.wave[0]); g.lineTo(x, H); g.stroke();
+    }
+    g.setLineDash([]);
+  }
+
+  // přehrávací hlava
+  const px = Math.round(t2x(ph)) + .5;
+  if (px >= 0 && px <= W) {
+    g.strokeStyle = "#ffc845"; g.lineWidth = 2;
+    g.beginPath(); g.moveTo(px, 0); g.lineTo(px, H); g.stroke(); g.lineWidth = 1;
+    g.fillStyle = "#ffc845";
+    g.beginPath(); g.moveTo(px - 6, 0); g.lineTo(px + 6, 0); g.lineTo(px, 8); g.fill();
+  }
+}
+
+function roundRect(x, y, w, h, r) {
+  r = Math.min(r, w / 2, h / 2);
+  g.beginPath();
+  g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
+  g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
+}
+function clipText(text, x, y, maxW, color) {
+  if (maxW < 8) return;
+  g.save(); g.beginPath(); g.rect(x - 1, y - 10, maxW + 2, 20); g.clip();
+  g.fillStyle = color; g.textBaseline = "middle"; g.fillText(text, Math.max(x, 4), y);  // popisek zůstane vidět i u levého okraje
+  g.restore();
+}
+
+// ---------------------------------------------------------------- myš na ose
+
+let drag = null;
+
+function hit(x, y) {
+  const t = x2t(x);
+  if (y >= Y.words[0][0] && y <= Y.words[1][1]) {
+    let best = null;
+    for (let li = 0; li < E.lines.length; li++) {
+      if (lineEnd(li) < t - 2 || lineStart(li) > t + 2) continue;
+      E.lines[li].forEach((w, wi) => {
+        const [ya, yb] = wordRow(li, wi);
+        if (y < ya || y > yb) return;
+        const x1 = t2x(w.start), x2 = t2x(w.end);
+        if (x < x1 - 5 || x > x2 + 5) return;
+        const wpx = x2 - x1;
+        let part = "move";
+        if (wpx < 18) part = x < x1 + wpx / 3 ? "start" : x > x2 - wpx / 3 ? "end" : "move";
+        else if (x - x1 <= 6) part = "start";
+        else if (x2 - x <= 6) part = "end";
+        const dist = part === "move" ? 0 : Math.min(Math.abs(x - x1), Math.abs(x - x2));
+        if (!best || dist < best.dist) best = { kind: "word", li, wi, part, dist };
+      });
+    }
+    return best;
+  }
+  if (y >= Y.lines[0] && y <= Y.lines[1]) {
+    for (let li = 0; li < E.lines.length; li++)
+      if (t >= lineStart(li) - 3 / E.pps && t <= lineEnd(li) + 3 / E.pps) return { kind: "line", li };
+    return null;
+  }
+  return { kind: "seek" };
+}
+
+cv.addEventListener("mousemove", e => {
+  if (drag) return;
+  const h = hit(e.offsetX, e.offsetY);
+  cv.style.cursor = !h ? "default" : h.kind === "seek" ? "crosshair" : h.kind === "line" ? "grab"
+    : h.part === "move" ? "grab" : "ew-resize";
+});
+
+cv.addEventListener("mousedown", e => {
+  if (e.button !== 0) return;
+  const h = hit(e.offsetX, e.offsetY);
+  if (!h) return;
+  if (h.kind === "seek") {
+    seek(x2t(e.offsetX));
+    drag = { kind: "seek" };
+  } else {
+    const li = h.li, wi = h.kind === "word" ? h.wi : 0;
+    select(li, wi, false);
+    drag = {
+      kind: h.kind, part: h.part, li, wi, x0: e.offsetX, before: snapshot(), moved: false,
+      orig: E.lines[li].map(w => [w.start, w.end]),
+    };
+    cv.style.cursor = h.kind === "word" && h.part !== "move" ? "ew-resize" : "grabbing";
+  }
+  e.preventDefault();
+});
+
+window.addEventListener("mousemove", e => {
+  if (!drag) return;
+  const rect = cv.getBoundingClientRect();
+  const x = e.clientX - rect.left;
+  if (drag.kind === "seek") { seek(x2t(x)); return; }
+  const dt = (x - drag.x0) / E.pps;
+  if (Math.abs(x - drag.x0) < 2 && !drag.moved) return;
+  drag.moved = true;
+  const line = E.lines[drag.li];
+  if (drag.kind === "line") {
+    // celý řádek, nejvýš k sousedním řádkům
+    const [a0] = drag.orig[0], b0 = drag.orig[drag.orig.length - 1][1];
+    const p = drag.li > 0 ? lineEnd(drag.li - 1) : 0;
+    const n = drag.li + 1 < E.lines.length ? lineStart(drag.li + 1) : E.dur;
+    const d = clamp(dt, Math.min(0, p - a0), Math.max(0, n - b0));
+    line.forEach((w, k) => { w.start = drag.orig[k][0] + d; w.end = drag.orig[k][1] + d; });
+  } else {
+    const w = line[drag.wi], [s0, e0] = drag.orig[drag.wi];
+    const pp = prevPos(drag.li, drag.wi), np = nextPos(drag.li, drag.wi);
+    const lo = Math.min(s0, pp ? word(pp.li, pp.wi).end : 0);
+    const hi = Math.max(e0, np ? word(np.li, np.wi).start : E.dur);
+    if (drag.part === "move") {
+      const d = clamp(dt, lo - s0, hi - e0);
+      w.start = s0 + d; w.end = e0 + d;
+    } else if (drag.part === "start") {
+      w.start = clamp(s0 + dt, lo, e0 - 0.03);
+    } else {
+      w.end = clamp(e0 + dt, s0 + 0.03, hi);
+    }
+  }
+  // při tažení k okraji posouvej osu
+  if (x > W - 30) setView(E.view + 8 / E.pps); else if (x < 30) setView(E.view - 8 / E.pps);
+  refreshPanel(); needDraw();
+});
+
+window.addEventListener("mouseup", () => {
+  if (!drag) return;
+  if (drag.moved) { commit(drag.before); refreshLineTimes(); refreshPanel(); }
+  drag = null;
+  cv.style.cursor = "default";
+});
+
+cv.addEventListener("wheel", e => {
+  e.preventDefault();
+  if (e.ctrlKey) {
+    const t = x2t(e.offsetX);
+    setZoom(E.pps * (e.deltaY < 0 ? 1.15 : 1 / 1.15));
+    setView(t - e.offsetX / E.pps);
+  } else {
+    setView(E.view + (e.deltaY + e.deltaX) / E.pps * 0.8);
+  }
+}, { passive: false });
+
+cv.addEventListener("dblclick", e => {
+  const h = hit(e.offsetX, e.offsetY);
+  if (h?.kind === "word") { $("#wText").focus(); $("#wText").select(); }
+});
+
+$("#scroll").addEventListener("input", e => { E.view = +e.target.value; needDraw(); });
+
+function setZoom(pps) {
+  E.pps = clamp(pps, 20, 800);
+  $("#zoom").value = E.pps;
+  updateScroll(); needDraw();
+}
+$("#zoom").addEventListener("input", e => {
+  const mid = x2t(W / 2);
+  setZoom(+e.target.value);
+  setView(mid - W / 2 / E.pps);
+});
+
+// ---------------------------------------------------------------- výběr a seznam řádků
+
+function select(li, wi, scroll = true) {
+  if (!E.lines.length) return;
+  li = clamp(li, 0, E.lines.length - 1);
+  wi = clamp(wi, 0, E.lines[li].length - 1);
+  E.sel = { li, wi };
+  refreshPanel(); markListSel(); needDraw();
+  if (scroll) {
+    const w = word(li, wi);
+    if (t2x(w.start) < 40 || t2x(w.end) > W - 40) setView(w.start - visibleSec() * 0.3);
+    $(`.ln[data-li="${li}"]`)?.scrollIntoView({ block: "nearest" });
+  }
+}
+
+function renderLines() {
+  $("#lines").innerHTML = E.lines.map((ln, li) => `
+    <div class="ln" data-li="${li}">
+      <span class="no">${li + 1}</span>
+      <span class="t" data-act="seek">${fmt(ln[0].start)}</span>
+      <span class="ws">${ln.map((w, wi) => `<span class="wd" data-wi="${wi}">${esc(w.word)}</span>`).join(" ")}</span>
+    </div>`).join("");
+  markListSel(); lastPvLine = null;
+}
+function refreshLineTimes() {
+  $$(".ln").forEach(el => { const li = +el.dataset.li; if (E.lines[li]) el.querySelector(".t").textContent = fmt(lineStart(li)); });
+}
+function markListSel() {
+  $$(".ln.selline, .wd.sel").forEach(el => el.classList.remove("selline", "sel"));
+  const row = $(`.ln[data-li="${E.sel.li}"]`);
+  if (!row) return;
+  row.classList.add("selline");
+  row.querySelector(`.wd[data-wi="${E.sel.wi}"]`)?.classList.add("sel");
+}
+$("#lines").addEventListener("click", e => {
+  const row = e.target.closest(".ln");
+  if (!row) return;
+  const li = +row.dataset.li;
+  const wd = e.target.closest(".wd");
+  if (e.target.dataset.act === "seek") { select(li, 0); seek(lineStart(li) - 0.3); return; }
+  select(li, wd ? +wd.dataset.wi : 0);
+  if (!A.playing) seek(word(E.sel.li, E.sel.wi).start);
+});
+$("#lines").addEventListener("dblclick", e => {
+  if (e.target.closest(".wd")) { $("#wText").focus(); $("#wText").select(); }
+});
+
+// ---------------------------------------------------------------- panel vybraného slova
+
+function refreshPanel() {
+  const w = word(E.sel.li, E.sel.wi);
+  for (const [id, v] of [["#wText", w?.word ?? ""], ["#wStart", w ? w.start.toFixed(2) : ""], ["#wEnd", w ? w.end.toFixed(2) : ""]])
+    if (document.activeElement !== $(id)) $(id).value = v;
+  $("#btnSplit").disabled = !w || E.sel.wi === 0;
+  $("#btnMerge").disabled = !w || E.sel.li === 0;
+  $("#btnDel").disabled = !w;
+}
+
+$("#wText").addEventListener("keydown", e => { if (e.key === "Enter") { applyText(); e.target.blur(); } if (e.key === "Escape") { refreshPanel(); e.target.blur(); } });
+$("#wText").addEventListener("change", applyText);
+function applyText() {
+  const w = word(E.sel.li, E.sel.wi);
+  const v = $("#wText").value.trim().replace(/\s+/g, " ");
+  if (!w || v === w.word) return;
+  if (!v) return deleteWord();
+  change(() => { w.word = v; }, true);
+}
+for (const id of ["#wStart", "#wEnd"]) {
+  $(id).addEventListener("change", () => {
+    const w = word(E.sel.li, E.sel.wi);
+    if (!w) return;
+    const s = parseFloat($("#wStart").value), en = parseFloat($("#wEnd").value);
+    if (isNaN(s) || isNaN(en)) return refreshPanel();
+    change(() => { w.start = Math.max(0, s); w.end = Math.max(w.start + 0.03, en); });
+  });
+  $(id).addEventListener("keydown", e => { if (e.key === "Enter") e.target.blur(); });
+}
+
+function setEdge(edge) {
+  const w = word(E.sel.li, E.sel.wi);
+  if (!w) return;
+  const t = now();
+  change(() => {
+    if (edge === "start") { w.start = Math.min(t, w.end - 0.03); }
+    else { w.end = Math.max(t, w.start + 0.03); }
+  });
+}
+$("#btnSetStart").onclick = () => setEdge("start");
+$("#btnSetEnd").onclick = () => setEdge("end");
+$("#btnPlayWord").onclick = playFromSel;
+function playFromSel() { const w = word(E.sel.li, E.sel.wi); if (w) play(Math.max(0, w.start - 1)); }
+
+function nudge(scope, d) {
+  const { li, wi } = E.sel;
+  if (!word(li, wi)) return;
+  change(() => {
+    const shift = w => { const dd = Math.max(d, -w.start); w.start += dd; w.end += dd; };
+    if (scope === "word") shift(word(li, wi));
+    else if (scope === "line") E.lines[li].forEach(shift);
+    else {
+      const m = Math.max(d, -word(li, wi).start);  // nic nesmí do záporu
+      for (let k = li; k < E.lines.length; k++)
+        E.lines[k].forEach((w, j) => { if (k > li || j >= wi) { w.start += m; w.end += m; } });
+    }
+  });
+}
+$("#nudge").addEventListener("click", e => {
+  const b = e.target.closest("button");
+  if (b) nudge(b.dataset.n, +b.dataset.d);
+});
+
+function deleteWord() {
+  const { li, wi } = E.sel;
+  if (!word(li, wi)) return;
+  change(() => {
+    E.lines[li].splice(wi, 1);
+    if (!E.lines[li].length) E.lines.splice(li, 1);
+  }, true);
+  if (E.lines.length) {
+    const l2 = Math.min(li, E.lines.length - 1);
+    select(l2, Math.min(wi, E.lines[l2].length - 1), false);
+  }
+}
+$("#btnDel").onclick = deleteWord;
+$("#btnSplit").onclick = () => {
+  const { li, wi } = E.sel;
+  if (wi === 0) return;
+  change(() => { E.lines.splice(li + 1, 0, E.lines[li].splice(wi)); }, true);
+  select(li + 1, 0, false);
+};
+$("#btnMerge").onclick = () => {
+  const { li, wi } = E.sel;
+  if (li === 0) return;
+  const off = E.lines[li - 1].length;
+  change(() => { E.lines[li - 1].push(...E.lines[li]); E.lines.splice(li, 1); }, true);
+  select(li - 1, off + wi, false);
+};
+
+// ---------------------------------------------------------------- zpět / znovu
+
+function undo() {
+  if (!E.hist.length) return;
+  E.redo.push(snapshot());
+  E.lines = JSON.parse(E.hist.pop());
+  afterRestore();
+}
+function redo() {
+  if (!E.redo.length) return;
+  E.hist.push(snapshot());
+  E.lines = JSON.parse(E.redo.pop());
+  afterRestore();
+}
+function afterRestore() {
+  renderLines();
+  select(Math.min(E.sel.li, E.lines.length - 1), E.sel.wi, false);
+  markDirty();
+}
+$("#btnUndo").onclick = undo;
+$("#btnRedo").onclick = redo;
+
+// ---------------------------------------------------------------- ťukání
+
+const TAP_HELP = {
+  lines: "Pusť přehrávání a ve chvíli, kdy začíná řádek označený modře, ťukni (K nebo tlačítko). " +
+    "Řádek se posune tak, aby začínal v tu chvíli, slova uvnitř zůstanou, jak byla. Pak se vybere další řádek.",
+  words: "Drž K (nebo tlačítko) po dobu zpívání slova označeného modře: stisk = začátek, puštění = konec. " +
+    "Pak se vybere další slovo. Nejlépe se ťuká se zpomaleným přehráváním.",
+};
+$("#tapMode").addEventListener("click", e => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  E.tap = b.dataset.m;
+  $$("#tapMode button").forEach(x => x.classList.toggle("on", x === b));
+  $("#tapBox").style.display = E.tap === "off" ? "none" : "";
+  $("#tapHelp").textContent = TAP_HELP[E.tap] || "";
+  $("#tapRestLbl").style.display = E.tap === "lines" ? "" : "none";
+  needDraw();
+});
+$("#btnTapFrom").onclick = () => {
+  const w = word(E.sel.li, E.sel.wi);
+  if (w) play(Math.max(0, w.start - 3));
+};
+function tapTime() { return Math.max(0, now() - (+$("#tapComp").value || 0) / 1000); }
+
+function tapDown() {
+  if (E.tap === "off" || !A.playing || E.tapHeld) return;
+  const t = tapTime();
+  const { li, wi } = E.sel;
+  $("#tapBtn").classList.add("active");
+  if (E.tap === "lines") {
+    const before = snapshot();
+    const d = Math.max(t - lineStart(li), -lineStart(li));
+    const upto = $("#tapRest").checked ? E.lines.length : li + 1;
+    for (let k = li; k < upto; k++) for (const w of E.lines[k]) { w.start += d; w.end += d; }
+    commit(before); refreshLineTimes();
+    if (li + 1 < E.lines.length) select(li + 1, 0); else toast("Poslední řádek načasován ✓");
+  } else {
+    const w = word(li, wi);
+    E.tapHeld = { li, wi, before: snapshot() };
+    const p = prevPos(li, wi);
+    if (p) { const pw = word(p.li, p.wi); if (pw.end > t) pw.end = Math.max(pw.start + 0.03, t); }
+    const len = w.end - w.start;
+    w.start = t; w.end = t + Math.max(0.05, len);
+  }
+  refreshPanel(); needDraw();
+}
+function tapUp() {
+  $("#tapBtn").classList.remove("active");
+  if (E.tap !== "words" || !E.tapHeld) return;
+  const { li, wi, before } = E.tapHeld;
+  E.tapHeld = null;
+  const w = word(li, wi);
+  if (!w) return;
+  w.end = Math.max(w.start + 0.05, tapTime());
+  commit(before);
+  refreshLineTimes();
+  const n = nextPos(li, wi);
+  if (n) select(n.li, n.wi); else toast("Poslední slovo načasováno ✓");
+  needDraw();
+}
+$("#tapBtn").addEventListener("mousedown", e => { e.preventDefault(); tapDown(); });
+$("#tapBtn").addEventListener("mouseup", tapUp);
+$("#tapBtn").addEventListener("mouseleave", () => { if (E.tapHeld) tapUp(); });
+
+// ---------------------------------------------------------------- klávesy
+
+document.addEventListener("keydown", e => {
+  const typing = ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName)
+    && document.activeElement.type !== "range" && document.activeElement.type !== "checkbox";
+  const k = e.key.toLowerCase();
+  if (e.ctrlKey && k === "s") { e.preventDefault(); save(false); return; }
+  if (typing || $("#ask").classList.contains("show")) return;
+  if (e.ctrlKey && k === "z") { e.preventDefault(); undo(); return; }
+  if (e.ctrlKey && k === "y") { e.preventDefault(); redo(); return; }
+  if (e.ctrlKey || e.altKey || e.metaKey) return;
+  const big = e.shiftKey ? 0.1 : 0.02;
+  let handled = true;
+  switch (k) {
+    case " ": toggle(); break;
+    case "enter": playFromSel(); break;
+    case "arrowleft":
+      if (e.shiftKey) select(E.sel.li - 1, 0);
+      else { const p = prevPos(E.sel.li, E.sel.wi); if (p) select(p.li, p.wi); }
+      break;
+    case "arrowright":
+      if (e.shiftKey) select(E.sel.li + 1, 0);
+      else { const n = nextPos(E.sel.li, E.sel.wi); if (n) select(n.li, n.wi); }
+      break;
+    case "a": nudge("word", -big); break;
+    case "d": nudge("word", big); break;
+    case "q": nudge("line", -big); break;
+    case "e": nudge("line", big); break;
+    case "z": setEdge("start"); break;
+    case "x": setEdge("end"); break;
+    case "delete": deleteWord(); break;
+    case "k": if (!e.repeat) tapDown(); break;
+    case "+": case "=": setZoom(E.pps * 1.25); break;
+    case "-": setZoom(E.pps / 1.25); break;
+    default: handled = false;
+  }
+  if (handled) e.preventDefault();
+});
+document.addEventListener("keyup", e => { if (e.key.toLowerCase() === "k") tapUp(); });
+
+// ---------------------------------------------------------------- náhled a smyčka
+
+let lastPvLine = null, lastListCur = null, lastNowWord = null;
+
+function renderPreview(t) {
+  let li = lineAt(t);
+  const before = li < 0;
+  if (before) li = 0;
+  if (!E.lines.length) return;
+  if (lastPvLine !== li) {
+    lastPvLine = li;
+    const txt = k => E.lines[k] ? E.lines[k].map(w => esc(w.word)).join(" ") : "&nbsp;";
+    $("#pvPrev").innerHTML = li > 0 && !before ? txt(li - 1) : "&nbsp;";
+    $("#pvCur").innerHTML = E.lines[li].map((w, wi) => `<span class="w" data-wi="${wi}">${esc(w.word)}</span>`).join(" ");
+    $("#pvNext").innerHTML = txt(li + 1);
+  }
+  const spans = $("#pvCur").children;
+  E.lines[li].forEach((w, wi) => {
+    const el = spans[wi]; if (!el) return;
+    const p = before ? 0 : (t - w.start) / Math.max(0.01, w.end - w.start);
+    el.classList.toggle("sung", p >= 1);
+    el.classList.toggle("now", p > 0 && p < 1);
+    if (p > 0 && p < 1) el.style.setProperty("--p", `${(p * 100).toFixed(1)}%`);
+  });
+  // zvýraznění v seznamu řádků
+  const cur = before ? -1 : li;
+  if (cur !== lastListCur) {
+    $$(".ln.cur").forEach(el => el.classList.remove("cur"));
+    const row = $(`.ln[data-li="${cur}"]`);
+    if (row) { row.classList.add("cur"); if (A.playing && E.follow) row.scrollIntoView({ block: "nearest" }); }
+    lastListCur = cur;
+  }
+  let nw = null;
+  if (cur >= 0) { const wi = E.lines[cur].findIndex(w => t >= w.start && t < w.end); if (wi >= 0) nw = `${cur}:${wi}`; }
+  if (nw !== lastNowWord) {
+    $$(".wd.now").forEach(el => el.classList.remove("now"));
+    if (nw) { const [a, b] = nw.split(":"); $(`.ln[data-li="${a}"] .wd[data-wi="${b}"]`)?.classList.add("now"); }
+    lastNowWord = nw;
+  }
+}
+
+function loop() {
+  const t = now();
+  if (A.playing) {
+    if (E.follow && !drag && (t2x(t) > W * 0.85 || t2x(t) < 0)) setView(t - visibleSec() * 0.15);
+    drawPending = true;
+  }
+  if (drawPending) {
+    drawPending = false;
+    draw();
+    renderPreview(t);
+    $("#time").textContent = `${fmt(t)} / ${fmt(E.dur, false)}`;
+  }
+  requestAnimationFrame(loop);
+}
+
+// ---------------------------------------------------------------- toolbar
+
+$("#btnPlay").onclick = toggle;
+$("#rate").onchange = e => { const t = now(); A.rate = +e.target.value; e.target.blur(); if (A.playing) play(t); };
+$("#volVoc").oninput = setVolumes;
+$("#volInst").oninput = setVolumes;
+$("#follow").onchange = e => { E.follow = e.target.checked; };
+// tlačítka po kliknutí nesmí držet fokus (mezerník by je zmáčkl znovu)
+document.addEventListener("click", e => { if (e.target.closest("button")) e.target.closest("button").blur(); });
+
+// ---------------------------------------------------------------- ukládání
+
+async function save(render) {
+  applyPendingInputs();
+  clearTimeout(draftTimer);
+  const r = await api.timing_save(KEY, E.lines);
+  if (r.error) return toast(r.error, true);
+  E.dirty = false; E.hasAuto = true; updateStatus();
+  if (!render) return toast("Uloženo ✓");
+  const s = await api.start([KEY], { rerender: true });
+  if (s.error) return toast(`Uloženo, ale renderování nejde spustit: ${s.error}`, true);
+  toast("Uloženo, video se renderuje – průběh je v hlavním okně");
+}
+function applyPendingInputs() {
+  if (document.activeElement && document.activeElement.tagName === "INPUT") document.activeElement.blur();
+}
+$("#btnSave").onclick = () => save(false);
+$("#btnSaveRender").onclick = () => save(true);
+
+$("#btnDiscard").onclick = async () => {
+  if (E.dirty && await ask("Zahodit všechny neuložené změny a načíst poslední uložené časování?",
+      [["Zrušit", false], ["Zahodit", true, "primary"]]) !== true) return;
+  clearTimeout(draftTimer);
+  applyData(await api.timing_discard(KEY), true);
+  toast("Načteno uložené časování");
+};
+$("#btnReset").onclick = async () => {
+  if (await ask("Vrátit automatické časování z WhisperX? Všechny ruční úpravy této písničky se smažou.",
+      [["Zrušit", false], ["Vrátit automatické", true, "primary"]]) !== true) return;
+  clearTimeout(draftTimer);
+  const r = await api.timing_reset(KEY);
+  if (r.error) return toast(r.error, true);
+  applyData(r, true);
+  toast("Vráceno automatické časování – pro nové video dej Vyrenderovat");
+};
+
+function applyData(d, keepAudio) {
+  if (d.error) { toast(d.error, true); return; }
+  E.name = d.name; E.lines = d.lines.filter(l => l.length);
+  E.hist = []; E.redo = [];
+  E.dirty = !!d.draft; E.hasAuto = d.has_auto;
+  document.title = `Časování · ${d.name}`;
+  $("#name").textContent = d.name;
+  renderLines();
+  if (E.lines.length) select(Math.min(E.sel.li, E.lines.length - 1), 0, false);
+  updateStatus(); needDraw();
+}
+
+// ---------------------------------------------------------------- start
+
+window.addEventListener("pywebviewready", async () => {
+  api = window.pywebview.api;
+  resize();
+  requestAnimationFrame(loop);
+  const d = await api.timing_load(KEY);
+  if (d.error) { $("#loadMsg").textContent = d.error; return; }
+  E.sel = { li: 0, wi: 0 };
+  applyData(d);
+  if (d.draft) toast("Obnoveny neuložené změny z minula");
+  try {
+    await loadAudio(d.audio);
+    $("#loading").style.display = "none";
+    resize();
+    if (E.lines.length) setView(lineStart(0) - 2);
+  } catch (err) {
+    $("#loadMsg").textContent = `Zvuk se nepodařilo načíst: ${err.message || err}`;
+  }
+});
+</script>
+</body>
+</html>
