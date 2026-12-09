@@ -227,6 +227,31 @@ def check_cookies() -> dict:
     return {"ok": True, "msg": f"{src}: cookies přihlášení nalezeny (platnost se nepodařilo ověřit)."}
 
 
+def youtube_results(query: str, n: int = 12) -> list:
+    """Výsledky hledání na YouTube pro výběr uživatelem (v pořadí relevance podle YouTube)."""
+    import yt_dlp
+
+    with yt_dlp.YoutubeDL(_ydl_opts(extract_flat="in_playlist", skip_download=True)) as y:
+        res = y.extract_info(f"ytsearch{n}:{query}", download=False)
+    out = []
+    for e in (res or {}).get("entries") or []:
+        if not e or not e.get("id") or e.get("ie_key", "Youtube") not in ("Youtube", None):
+            continue
+        title = e.get("title") or ""
+        flags = [w for w in _BAD_WORDS if re.search(rf"\b{w}\b", title.lower())
+                 and w not in query.lower()]
+        out.append({
+            "url": e.get("url") or f"https://www.youtube.com/watch?v={e['id']}",
+            "id": e["id"], "title": title,
+            "channel": e.get("channel") or e.get("uploader") or "",
+            "topic": (e.get("channel") or "").endswith(" - Topic"),
+            "duration": e.get("duration") or 0, "views": e.get("view_count") or 0,
+            "thumb": f"https://i.ytimg.com/vi/{e['id']}/mqdefault.jpg",
+            "flags": flags,
+        })
+    return out
+
+
 def youtube_search(query: str, duration: float = 0.0, title: str = "") -> str:
     """Najde na YouTube nejpravděpodobnější originální nahrávku. -> URL videa."""
     import yt_dlp

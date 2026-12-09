@@ -34,6 +34,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 import webview
 
 import chrome_login
+import covers
 import karaoke
 import sources
 import youtube
@@ -553,6 +554,76 @@ class Api:
         self._push("songs_changed")
         return self.timing_load(key)
 
+    # ------------------------------------------------------------ hledání na YouTube
+
+    def yt_find(self, query: str):
+        query = (query or "").strip()
+        if not query:
+            return {"error": "Napiš, co hledat."}
+        try:
+            return {"items": sources.youtube_results(query)}
+        except Exception as ex:
+            return {"error": sources.friendly_error(ex)}
+
+    # ------------------------------------------------------------ obal
+
+    def cover_info(self, key: str):
+        sw = self._song_work(key)
+        if sw is None:
+            return {"error": "Písnička nenalezena."}
+        s, work = sw
+        cur = covers.current_cover(s, work)
+        artist, title, _ = karaoke.parse_title(s.name)
+        w, h = covers.image_size(cur) if cur else (0, 0)
+        return {
+            "name": s.name, "query": f"{artist} {title}".strip(),
+            "current": f"{self._base}/cover?key={quote(key)}&t={int(time.time())}" if cur else None,
+            "embedded": cur is not None and s.cover is None, "w": w, "h": h,
+            "can_render": (work / "vocals.wav").exists() and (work / "lyrics.json").exists(),
+        }
+
+    def cover_search(self, key: str, query: str = ""):
+        sw = self._song_work(key)
+        if sw is None:
+            return {"error": "Písnička nenalezena."}
+        try:
+            return {"items": covers.search_covers(sw[0].name, query)}
+        except Exception as ex:
+            return {"error": str(ex)}
+
+    def _cover_done(self, s, path):
+        self._push("log", f"Nový obal: {s.name} ({path.name})")
+        self._push("songs_changed")
+        self._scan()  # Song.cover se změnil
+        return {"ok": True, "path": str(path)}
+
+    def cover_apply(self, key: str, url: str, fallback: str = ""):
+        sw = self._song_work(key)
+        if sw is None:
+            return {"error": "Písnička nenalezena."}
+        try:
+            data = covers.download_image(url, fallback or None)
+            return self._cover_done(sw[0], covers.apply_cover(sw[0], data))
+        except Exception as ex:
+            return {"error": str(ex)}
+
+    def cover_pick_file(self, key: str):
+        sw = self._song_work(key)
+        if sw is None:
+            return {"error": "Písnička nenalezena."}
+        res = self._window.create_file_dialog(
+            webview.FileDialog.OPEN, file_types=("Obrázky (*.jpg;*.jpeg;*.png;*.webp;*.bmp)", "Vše (*.*)"))
+        if not res:
+            return {"cancel": True}
+        try:
+            return self._cover_done(sw[0], covers.apply_cover(sw[0], Path(res[0]).read_bytes()))
+        except Exception as ex:
+            return {"error": str(ex)}
+
+    def _cover_file(self, key: str):
+        sw = self._song_work(key)
+        return covers.current_cover(*sw) if sw else None
+
     # ------------------------------------------------------------ YouTube
 
     def open_url(self, url: str):
@@ -737,6 +808,11 @@ def make_server(api: Api):
                     f = api._audio_file(q.get("key", [""])[0], q.get("track", [""])[0])
                     if f is not None:
                         return self.send_file(f, "audio/wav")
+                elif rest == "cover":
+                    f = api._cover_file(parse_qs(url.query).get("key", [""])[0])
+                    if f is not None:
+                        ctype = mimetypes.guess_type(f.name)[0] or "image/jpeg"
+                        return self.send_file(f, ctype)
             except (ConnectionError, OSError):
                 return
             self.send_error(404)

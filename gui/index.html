@@ -166,6 +166,35 @@
   a.link:hover, [data-url]:hover { text-decoration: underline; }
   .warn { background: #ffc84518; border: 1px solid #ffc84555; color: #ffe3a0; border-radius: 9px; padding: 8px 12px; font-size: 12.5px; line-height: 1.5; margin-bottom: 12px; }
   .warn.err { background: #ff6b7a18; border-color: #ff6b7a66; color: #ffc2c8; }
+
+  /* hledání na YouTube */
+  .yts { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+  .yt-item { display: grid; grid-template-columns: 176px minmax(0, 1fr) auto; gap: 14px; align-items: center;
+    padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg2); }
+  .yt-item:hover { border-color: #574089; }
+  .yt-thumb { position: relative; width: 176px; aspect-ratio: 16 / 9; border-radius: 7px; overflow: hidden; background: #0b0617; }
+  .yt-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .yt-thumb span { position: absolute; right: 5px; bottom: 5px; background: #000c; font-size: 11.5px; padding: 1px 5px; border-radius: 4px; }
+  .yt-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .yt-sub { color: var(--muted); font-size: 12.5px; margin-top: 3px; }
+  .skel { animation: pulse 1.2s ease-in-out infinite; }
+  .skel .yt-thumb, .skel .cov-img { background: #2a1c4b; }
+  .yt-item.skel { height: 116px; }
+  @keyframes pulse { 50% { opacity: .5; } }
+
+  /* obaly */
+  .covers { display: grid; grid-template-columns: repeat(auto-fill, minmax(158px, 1fr)); gap: 12px; margin-top: 10px; }
+  .cov { border: 2px solid var(--line); border-radius: 11px; overflow: hidden; background: var(--bg2); cursor: pointer; transition: border-color .12s, transform .12s; }
+  .cov:hover { border-color: #574089; transform: translateY(-1px); }
+  .cov.sel { border-color: var(--gold); box-shadow: 0 0 0 3px var(--gold-dim); }
+  .cov.current { cursor: default; border-style: dashed; }
+  .cov.current:hover { transform: none; border-color: var(--line); }
+  .cov-img { aspect-ratio: 1; background: #0b0617; display: flex; align-items: center; justify-content: center; }
+  .cov-img img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .cov-none { color: var(--muted); font-size: 28px; }
+  .cov-cap { padding: 7px 9px; font-size: 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .cov-cap b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+  .cov-cap span { color: var(--muted); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   ::-webkit-scrollbar { width: 10px; height: 10px; }
   ::-webkit-scrollbar-thumb { background: #3a2a62; border-radius: 99px; border: 2px solid transparent; background-clip: padding-box; }
 </style>
@@ -284,6 +313,46 @@
       <span class="path" id="lyrPath" style="flex:1; direction:ltr"></span>
       <button id="lyrCancel">Zavřít</button>
       <button class="primary" id="lyrSave">Uložit text</button>
+    </footer>
+  </div>
+</div>
+
+<!-- hledání na YouTube -->
+<div class="modal-bg" id="ytsModal">
+  <div class="modal" style="width:min(900px, 94vw)">
+    <header><h3>Hledat na YouTube</h3></header>
+    <div class="body">
+      <div class="row">
+        <input type="text" id="ytsQuery" placeholder="Interpret a název písničky">
+        <button class="primary" id="ytsGo">🔍 Hledat</button>
+      </div>
+      <div class="msg" id="ytsMsg"></div>
+      <div class="yts" id="ytsResults"></div>
+    </div>
+    <footer>
+      <span class="hint" style="flex:1">„oficiální audio“ = studiová verze z alba (nejlepší pro karaoke). Červeně označené výsledky nejspíš nejsou originál.</span>
+      <button id="ytsClose">Zavřít</button>
+    </footer>
+  </div>
+</div>
+
+<!-- obal -->
+<div class="modal-bg" id="covModal">
+  <div class="modal" style="width:min(1000px, 95vw)">
+    <header><h3 id="covTitle">Obal</h3></header>
+    <div class="body">
+      <div class="row">
+        <input type="text" id="covQuery" placeholder="Interpret a název">
+        <button id="covGo">Hledat</button>
+      </div>
+      <div class="msg" id="covMsg"></div>
+      <div class="covers" id="covGrid"></div>
+    </div>
+    <footer>
+      <label class="check" id="covRenderLbl"><input type="checkbox" id="covRender" checked> potom přerenderovat video</label>
+      <span style="flex:1"></span>
+      <button id="covClose">Zavřít</button>
+      <button class="primary" id="covUse" disabled>Použít vybraný obal</button>
     </footer>
   </div>
 </div>
@@ -475,6 +544,7 @@ function renderSongs() {
         <button class="small" data-act="lyrics" title="Dohledat / upravit text">Text</button>
         <button class="small" data-act="timing" title="${s.lyrics && s.stems ? "Ručně upravit časování slov" : "Nejdřív písničku zpracuj"}" ${s.lyrics && s.stems ? "" : "disabled"}>Časování</button>
         <button class="small" data-act="upload" title="${s.video ? "Nahrát video na YouTube" : "Nejdřív vyrenderuj video"}" ${s.video ? "" : "disabled"}>YouTube</button>
+        <button class="small" data-act="cover" title="Vybrat obal (pozadí a úvod videa)">Obal</button>
         <button class="small icon" data-act="play" title="Přehrát video" ${s.video ? "" : "disabled"}>▶</button>
         <button class="small icon" data-act="folder" title="Ukázat ve složce">📂</button>
         ${s.extra ? `<button class="small icon danger" data-act="remove" title="Odebrat ze seznamu">✕</button>` : ""}
@@ -494,6 +564,7 @@ $("#songs").addEventListener("click", async e => {
     renderSongs();
   } else if (act === "lyrics") openLyrics(s);
   else if (act === "upload") openUpload(s);
+  else if (act === "cover") openCover(s);
   else if (act === "timing") {
     const r = await api.open_editor(s.key);
     if (r.error) jobMsg(r.error, true);
@@ -616,16 +687,143 @@ $("#btnClearLog").onclick = () => { $("#log").innerHTML = ""; };
 
 // ---------------------------------------------------------------- stahování
 
-async function startDownload() {
-  const url = $("#url").value.trim();
+const isUrl = s => /^\s*(https?:\/\/|spotify:)/i.test(s) || /(youtube\.com|youtu\.be|spotify\.com)\//i.test(s);
+function updDlBtn() {
+  const v = $("#url").value.trim();
+  $("#btnDownload").textContent = !v || isUrl(v) ? "⬇ Stáhnout" : "🔍 Hledat";
+}
+async function startDownload(url) {
+  url = (typeof url === "string" ? url : $("#url").value).trim();
+  if (!url) return dlMsg("Vlož odkaz, nebo napiš název písničky a vyhledej ji.", true);
+  if (!isUrl(url)) return openSearch(url);   // text -> výběr z výsledků hledání
   const res = await api.download(url);
   if (res.error) return dlMsg(res.error, true);
   S.downloading = true; updateButtons();
   $("#dlBox").style.display = "";
   dlProgress(null, "začínám…");
 }
-$("#btnDownload").onclick = startDownload;
+$("#btnDownload").onclick = () => startDownload();
 $("#url").addEventListener("keydown", e => { if (e.key === "Enter") startDownload(); });
+$("#url").addEventListener("input", updDlBtn);
+
+// ---------------------------------------------------------------- hledání na YouTube
+
+let ytsItems = [];
+async function openSearch(q) {
+  $("#ytsModal").classList.add("show");
+  $("#ytsQuery").value = q;
+  await runSearch();
+}
+async function runSearch() {
+  const q = $("#ytsQuery").value.trim();
+  if (!q) return;
+  $("#ytsMsg").textContent = "hledám na YouTube…"; $("#ytsMsg").classList.remove("err");
+  $("#ytsResults").innerHTML = Array(6).fill(`<div class="yt-item skel"><div class="yt-thumb"></div><div></div></div>`).join("");
+  const r = await api.yt_find(q);
+  if (r.error) { $("#ytsMsg").textContent = r.error; $("#ytsMsg").classList.add("err"); $("#ytsResults").innerHTML = ""; return; }
+  ytsItems = r.items;
+  $("#ytsMsg").textContent = ytsItems.length ? `${ytsItems.length} výsledků` : "Nic nenalezeno.";
+  const views = n => n >= 1e6 ? `${(n / 1e6).toFixed(1)} mil.` : n >= 1e3 ? `${Math.round(n / 1e3)} tis.` : `${n}`;
+  $("#ytsResults").innerHTML = ytsItems.map((it, k) => `
+    <div class="yt-item" data-k="${k}">
+      <div class="yt-thumb"><img src="${esc(it.thumb)}" loading="lazy" alt=""><span>${fmtTime(it.duration)}</span></div>
+      <div style="min-width:0">
+        <div class="yt-title" title="${esc(it.title)}">${esc(it.title)}</div>
+        <div class="yt-sub">${esc(it.channel)}${it.views ? ` · ${views(it.views)} zhlédnutí` : ""}</div>
+        <div class="chips" style="margin-top:6px">
+          ${it.topic ? `<span class="chip ok" title="Automaticky nahrané z alba – přesně studiová verze">oficiální audio</span>` : ""}
+          ${it.flags.map(f => `<span class="chip err" title="Nejspíš to není originální nahrávka">${esc(f)}</span>`).join("")}
+        </div>
+      </div>
+      <div class="acts" style="flex-direction:column">
+        <button class="small primary" data-act="get">⬇ Stáhnout</button>
+        <button class="small" data-url="${esc(it.url)}">▶ Přehrát</button>
+      </div>
+    </div>`).join("");
+}
+$("#ytsGo").onclick = runSearch;
+$("#ytsQuery").addEventListener("keydown", e => { if (e.key === "Enter") runSearch(); });
+$("#ytsClose").onclick = () => $("#ytsModal").classList.remove("show");
+$("#ytsResults").addEventListener("click", e => {
+  const item = e.target.closest(".yt-item");
+  if (!item || !e.target.closest("[data-act=get]")) return;
+  const it = ytsItems[+item.dataset.k];
+  $("#ytsModal").classList.remove("show");
+  $("#url").value = ""; updDlBtn();
+  startDownload(it.url);
+});
+
+// ---------------------------------------------------------------- obal
+
+const C = { song: null, info: null, items: [], sel: null };
+async function openCover(song) {
+  C.song = song; C.sel = null; C.items = [];
+  $("#covTitle").textContent = `Obal · ${song.name}`;
+  $("#covUse").disabled = true;
+  $("#covMsg").textContent = ""; $("#covMsg").classList.remove("err");
+  $("#covGrid").innerHTML = "";
+  $("#covModal").classList.add("show");
+  C.info = await api.cover_info(song.key);
+  if (C.info.error) { $("#covMsg").textContent = C.info.error; $("#covMsg").classList.add("err"); return; }
+  $("#covQuery").value = C.info.query;
+  $("#covRenderLbl").style.display = C.info.can_render ? "" : "none";
+  await searchCovers();
+}
+function coverTile(inner, cls = "", attrs = "") { return `<div class="cov ${cls}" ${attrs}>${inner}</div>`; }
+function renderCovers(loading) {
+  const i = C.info;
+  const cur = i.current
+    ? coverTile(`<div class="cov-img"><img src="${esc(i.current)}" alt=""></div>
+        <div class="cov-cap"><b>Současný obal</b><span>${i.embedded ? "vložený v audiu" : "soubor"} · ${i.w}×${i.h}</span></div>`, "current")
+    : coverTile(`<div class="cov-img cov-none">bez obalu</div><div class="cov-cap"><b>Současný obal</b><span>žádný – pozadí bude barevný přechod</span></div>`, "current");
+  const found = loading
+    ? Array(10).fill(coverTile(`<div class="cov-img"></div><div class="cov-cap"><span>hledám…</span></div>`, "skel")).join("")
+    : C.items.map((it, k) => coverTile(
+        `<div class="cov-img"><img src="${esc(it.preview)}" loading="lazy" alt="" onerror="this.closest('.cov').style.display='none'"></div>
+         <div class="cov-cap"><b title="${esc(it.label)}">${esc(it.label || it.source)}</b><span>${esc(it.source)} · ${it.w}×${it.h}</span></div>`,
+        C.sel === k ? "sel" : "", `data-k="${k}"`)).join("");
+  const file = coverTile(`<div class="cov-img cov-none">📁</div><div class="cov-cap"><b>Vybrat soubor…</b><span>obrázek z počítače</span></div>`, "file", `data-act="file"`);
+  $("#covGrid").innerHTML = cur + found + file;
+}
+async function searchCovers() {
+  C.sel = null; $("#covUse").disabled = true;
+  renderCovers(true);
+  $("#covMsg").textContent = "hledám obaly (Deezer, iTunes, YouTube)…"; $("#covMsg").classList.remove("err");
+  const r = await api.cover_search(C.song.key, $("#covQuery").value.trim());
+  if (r.error) { $("#covMsg").textContent = r.error; $("#covMsg").classList.add("err"); C.items = []; }
+  else { C.items = r.items; $("#covMsg").textContent = C.items.length ? "Vyber obal a klikni na Použít." : "Nic nenalezeno – zkus upravit dotaz, nebo vyber soubor."; }
+  renderCovers(false);
+}
+async function coverApplied(r) {
+  if (r.cancel) return;
+  if (r.error) { $("#covMsg").textContent = r.error; $("#covMsg").classList.add("err"); return; }
+  $("#covModal").classList.remove("show");
+  loadSongs();
+  if (C.info.can_render && $("#covRender").checked) {
+    const s = await api.start([C.song.key], { rerender: true });
+    if (s.error) jobMsg(`Obal uložen, ale video nejde přerenderovat: ${s.error}`, true);
+  } else log(`Obal uložen – pro nové video dej přerenderovat.`, "g");
+}
+$("#covGrid").addEventListener("click", async e => {
+  const tile = e.target.closest(".cov");
+  if (!tile) return;
+  if (tile.dataset.act === "file") return coverApplied(await api.cover_pick_file(C.song.key));
+  if (tile.dataset.k == null) return;
+  C.sel = +tile.dataset.k;
+  $$("#covGrid .cov").forEach(t => t.classList.toggle("sel", t === tile));
+  $("#covUse").disabled = false;
+});
+$("#covGrid").addEventListener("dblclick", e => { if (e.target.closest(".cov[data-k]")) $("#covUse").click(); });
+$("#covUse").onclick = async () => {
+  const it = C.items[C.sel];
+  if (!it) return;
+  $("#covUse").disabled = true;
+  $("#covMsg").textContent = "stahuju obrázek…"; $("#covMsg").classList.remove("err");
+  coverApplied(await api.cover_apply(C.song.key, it.url, it.fallback || ""));
+};
+$("#covGo").onclick = searchCovers;
+$("#covQuery").addEventListener("keydown", e => { if (e.key === "Enter") searchCovers(); });
+$("#covClose").onclick = () => $("#covModal").classList.remove("show");
 $("#autoLyrics").onchange = e => api.save_settings({ auto_lyrics: e.target.checked });
 
 function dlMsg(text, err) {
