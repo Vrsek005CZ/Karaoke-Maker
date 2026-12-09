@@ -40,7 +40,8 @@ import sources
 import youtube
 
 HERE = Path(__file__).resolve().parent
-SETTINGS_FILE = HERE / "karaoke_gui.json"
+# KARAOKE_GUI_SETTINGS = jiný soubor nastavení (testy nesmí přepsat skutečné nastavení)
+SETTINGS_FILE = Path(os.environ.get("KARAOKE_GUI_SETTINGS") or HERE / "karaoke_gui.json")
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 DEFAULTS = {
