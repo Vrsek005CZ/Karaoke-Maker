@@ -155,6 +155,17 @@
   .hint code { background: #ffffff12; padding: 0 4px; border-radius: 4px; color: var(--text); }
   .form { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 10px 14px; align-items: center; width: min(640px, 90vw); }
   .form .row .path { flex: 1; direction: ltr; }
+  .form > * { min-width: 0; }
+  .modal .body { overflow-x: hidden; }
+  .form-h { grid-column: 1 / -1; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line);
+    font-size: 12px; text-transform: uppercase; letter-spacing: 1.2px; color: var(--gold); font-weight: 600; }
+  .form .hint ol { margin: 6px 0 0; padding-left: 20px; }
+  .form .hint li { margin: 3px 0; }
+  details summary { cursor: pointer; color: var(--text); }
+  a.link, [data-url] { color: var(--blue); cursor: pointer; text-decoration: none; }
+  a.link:hover, [data-url]:hover { text-decoration: underline; }
+  .warn { background: #ffc84518; border: 1px solid #ffc84555; color: #ffe3a0; border-radius: 9px; padding: 8px 12px; font-size: 12.5px; line-height: 1.5; margin-bottom: 12px; }
+  .warn.err { background: #ff6b7a18; border-color: #ff6b7a66; color: #ffc2c8; }
   ::-webkit-scrollbar { width: 10px; height: 10px; }
   ::-webkit-scrollbar-thumb { background: #3a2a62; border-radius: 99px; border: 2px solid transparent; background-clip: padding-box; }
 </style>
@@ -224,6 +235,14 @@
         </div>
         <div class="msg" id="jobMsg"></div>
       </div>
+      <div id="upBox" style="display:none; margin-top:12px; border-top:1px solid var(--line); padding-top:12px">
+        <div class="row" style="margin-bottom:6px">
+          <div class="now" id="upNow" style="flex:1; margin:0"></div>
+          <button class="small danger" id="upStop">Zrušit</button>
+        </div>
+        <div class="bar thin" id="upBar"><i></i></div>
+        <div class="msg" id="upMsg"></div>
+      </div>
     </section>
 
     <section class="card grow">
@@ -269,6 +288,40 @@
   </div>
 </div>
 
+<!-- nahrání na YouTube -->
+<div class="modal-bg" id="upModal">
+  <div class="modal" style="width:min(760px, 94vw)">
+    <header><h3 id="upTitle">Nahrát na YouTube</h3></header>
+    <div class="body">
+      <div id="upWarn"></div>
+      <div class="form" style="width:100%; grid-template-columns:100px minmax(0, 1fr)">
+        <span>Kanál</span><span id="upChan" class="muted"></span>
+        <span>Název</span><input type="text" id="upName" maxlength="100">
+        <span style="align-self:start; margin-top:6px">Popis</span><textarea id="upDesc" rows="10" spellcheck="false"></textarea>
+        <span>Štítky</span><input type="text" id="upTags" placeholder="oddělené čárkou">
+        <span>Viditelnost</span>
+        <select id="upPrivacy">
+          <option value="private">Soukromé</option>
+          <option value="unlisted">Neveřejné (jen s odkazem)</option>
+          <option value="public">Veřejné</option>
+        </select>
+        <span></span>
+        <label class="check"><input type="checkbox" id="upThumb"> miniatura z úvodu videa (obal + název; jen ověřený kanál)</label>
+      </div>
+      <div class="hint" style="margin-top:12px">
+        Videa nahraná přes YouTube API z neověřeného Google projektu YouTube automaticky zamkne jako <b>soukromá</b>,
+        dokud projekt neprojde <a class="link" data-url="https://support.google.com/youtube/contact/yt_api_form">auditem YouTube API</a>.
+        Karaoke s originální hudbou navíc nejspíš dostane nárok Content ID od vydavatele.
+      </div>
+    </div>
+    <footer>
+      <span class="msg" id="upFormMsg" style="flex:1; margin:0"></span>
+      <button id="upClose">Zavřít</button>
+      <button class="primary" id="upGo">⬆ Nahrát</button>
+    </footer>
+  </div>
+</div>
+
 <!-- nastavení -->
 <div class="modal-bg" id="setModal">
   <div class="modal" style="width:auto">
@@ -306,6 +359,45 @@
           <option value="1920x1080">1920 × 1080 (Full HD)</option><option value="1280x720">1280 × 720 (HD)</option>
           <option value="2560x1440">2560 × 1440</option><option value="3840x2160">3840 × 2160 (4K)</option>
         </select>
+
+        <div class="form-h">YouTube · stahování</div>
+        <span>Přihlášení</span>
+        <div class="row">
+          <select id="ytCookies" style="flex:1">
+            <option value="">bez přihlášení</option>
+            <option value="firefox">cookies z Firefoxu (doporučeno)</option>
+            <option value="chrome">cookies z Chrome</option>
+            <option value="edge">cookies z Edge</option>
+            <option value="brave">cookies z Brave</option>
+            <option value="file">soubor cookies.txt…</option>
+          </select>
+          <button class="small" id="ytCookiesTest">Vyzkoušet</button>
+        </div>
+        <span></span>
+        <div class="hint" id="ytCookiesMsg"></div>
+
+        <div class="form-h">YouTube · nahrávání videí</div>
+        <span>Kanál</span>
+        <div class="row"><span id="ytChan" class="muted" style="flex:1">…</span>
+          <button class="small" id="ytConnect">Připojit kanál</button>
+          <button class="small danger" id="ytDisconnect">Odpojit</button></div>
+        <span>OAuth klient</span>
+        <div class="row"><span id="ytClient" class="muted" style="flex:1"></span>
+          <button class="small" id="ytPickClient">Vybrat client_secret.json…</button></div>
+        <span></span>
+        <details class="hint">
+          <summary>Jak získat client_secret.json (jednorázově, asi 5 minut)</summary>
+          <ol>
+            <li>Otevři <a class="link" data-url="https://console.cloud.google.com/projectcreate">Google Cloud Console</a> a založ nový projekt (třeba „Karaoke“).</li>
+            <li>V <a class="link" data-url="https://console.cloud.google.com/apis/library/youtube.googleapis.com">knihovně API</a> zapni <b>YouTube Data API v3</b>.</li>
+            <li>V <a class="link" data-url="https://console.cloud.google.com/auth/overview">Google Auth Platform</a> vyplň název aplikace a e-mail, typ <b>External</b>.
+              V části <b>Audience</b> přidej svůj Google účet mezi testovací uživatele – nebo rovnou dej <b>Publish app</b>
+              („In production“), jinak přihlášení vyprší každých 7 dní.</li>
+            <li>V <a class="link" data-url="https://console.cloud.google.com/auth/clients">Clients</a> vytvoř klienta typu <b>Desktop app</b> a stáhni JSON.</li>
+            <li>Tady klikni na „Vybrat client_secret.json…“ a pak „Připojit kanál“. V prohlížeči vyber účet / kanál a povol přístup
+              (u varování „aplikace není ověřená“ dej Pokročilé → Pokračovat).</li>
+          </ol>
+        </details>
       </div>
     </div>
     <footer><span style="flex:1"></span><button class="primary" id="setClose">Hotovo</button></footer>
@@ -358,6 +450,7 @@ function renderSongs() {
     if (s.stems) chips.push(`<span class="chip" title="Zpěv a hudba už jsou oddělené">stopy ✓</span>`);
     if (s.manual) chips.push(`<span class="chip gold">ručně načasováno</span>`);
     if (s.video) chips.push(`<span class="chip gold">video ✓</span>`);
+    if (s.youtube) chips.push(`<span class="chip blue" data-url="${esc(s.youtube)}" title="Otevřít na YouTube">YouTube ✓</span>`);
     if (s.extra) chips.push(`<span class="chip" title="${esc(s.audio)}">mimo vstupní složku</span>`);
     return `<div class="song ${S.selected.has(s.key) ? "sel" : ""}" data-idx="${idx}">
       <input type="checkbox" ${S.selected.has(s.key) ? "checked" : ""} data-act="sel">
@@ -368,6 +461,7 @@ function renderSongs() {
       <div class="acts">
         <button class="small" data-act="lyrics" title="Dohledat / upravit text">Text</button>
         <button class="small" data-act="timing" title="${s.lyrics && s.stems ? "Ručně upravit časování slov" : "Nejdřív písničku zpracuj"}" ${s.lyrics && s.stems ? "" : "disabled"}>Časování</button>
+        <button class="small" data-act="upload" title="${s.video ? "Nahrát video na YouTube" : "Nejdřív vyrenderuj video"}" ${s.video ? "" : "disabled"}>YouTube</button>
         <button class="small icon" data-act="play" title="Přehrát video" ${s.video ? "" : "disabled"}>▶</button>
         <button class="small icon" data-act="folder" title="Ukázat ve složce">📂</button>
         ${s.extra ? `<button class="small icon danger" data-act="remove" title="Odebrat ze seznamu">✕</button>` : ""}
@@ -386,6 +480,7 @@ $("#songs").addEventListener("click", async e => {
     S.selected.has(s.key) ? S.selected.delete(s.key) : S.selected.add(s.key);
     renderSongs();
   } else if (act === "lyrics") openLyrics(s);
+  else if (act === "upload") openUpload(s);
   else if (act === "timing") {
     const r = await api.open_editor(s.key);
     if (r.error) jobMsg(r.error, true);
@@ -631,7 +726,7 @@ function renderSettings() {
   $$("[data-set]").forEach(el => { el.value = S.settings[el.dataset.set] ?? ""; });
   $("#autoLyrics").checked = !!S.settings.auto_lyrics;
 }
-$("#btnSettings").onclick = () => { renderSettings(); $("#setModal").classList.add("show"); };
+$("#btnSettings").onclick = () => { renderSettings(); renderCookies(); refreshYt(); $("#setModal").classList.add("show"); };
 $("#setClose").onclick = () => { $("#setModal").classList.remove("show"); loadSongs(); };
 $$("[data-pick]").forEach(b => b.onclick = async () => {
   const p = await api.pick_folder(b.dataset.pick);
@@ -643,6 +738,145 @@ $$("[data-set]").forEach(el => el.onchange = async () => {
 document.addEventListener("keydown", e => {
   if (e.key === "Escape") $$(".modal-bg").forEach(m => m.classList.remove("show"));
 });
+
+// odkazy ven (otevřou se v prohlížeči)
+document.addEventListener("click", e => {
+  const a = e.target.closest("[data-url]");
+  if (a) { e.preventDefault(); e.stopPropagation(); api.open_url(a.dataset.url); }
+}, true);
+
+// ---------------------------------------------------------------- YouTube: přihlášení pro stahování
+
+const COOKIE_HINT = "Potřeba jen pro věkově omezená videa. Musíš být v tom prohlížeči přihlášený na youtube.com. " +
+  "Chrome a Edge od roku 2024 cookies šifrují a často je nejde přečíst – nejspolehlivější je Firefox, " +
+  "nebo soubor cookies.txt (rozšíření „Get cookies.txt LOCALLY“).";
+
+function renderCookies(msg, ok) {
+  const st = S.settings;
+  $("#ytCookies").value = st.yt_cookies_browser || (st.yt_cookies_file ? "file" : "");
+  const el = $("#ytCookiesMsg");
+  el.style.color = ok == null ? "" : ok ? "var(--green)" : "var(--red)";
+  el.textContent = msg || (st.yt_cookies_file && !st.yt_cookies_browser ? `Soubor: ${st.yt_cookies_file}` : COOKIE_HINT);
+  $("#ytCookiesTest").disabled = !$("#ytCookies").value;
+}
+$("#ytCookies").onchange = async e => {
+  const v = e.target.value;
+  if (v === "file") {
+    const f = await api.cookies_pick_file();
+    S.settings = await api.get_settings();
+    renderCookies();
+    if (!f) return;
+  } else {
+    S.settings = await api.save_settings({ yt_cookies_browser: v, yt_cookies_file: "" });
+    renderCookies();
+  }
+  if ($("#ytCookies").value) $("#ytCookiesTest").click();
+};
+$("#ytCookiesTest").onclick = async () => {
+  renderCookies("zkouším…");
+  const r = await api.cookies_check();
+  renderCookies(r.msg, r.ok);
+};
+
+// ---------------------------------------------------------------- YouTube: kanál
+
+async function refreshYt() {
+  $("#ytChan").textContent = "zjišťuju…";
+  S.yt = await api.yt_status();
+  renderYt();
+  return S.yt;
+}
+function renderYt(connecting) {
+  const st = S.yt || {};
+  $("#ytClient").textContent = st.client ? "nastavený ✓" : "není – vyber soubor (návod níže)";
+  $("#ytChan").innerHTML = connecting ? "dokonči přihlášení v prohlížeči…"
+    : st.channel ? `<span data-url="${esc(st.channel.url)}">${esc(st.channel.title)}</span> <span style="color:var(--green)">✓</span>`
+    : st.error ? `<span style="color:var(--red)">${esc(st.error)}</span>` : "nepřipojený";
+  $("#ytConnect").disabled = !st.client || !!connecting;
+  $("#ytConnect").textContent = st.channel ? "Připojit jiný" : "Připojit kanál";
+  $("#ytDisconnect").disabled = !st.channel && !st.error;
+}
+$("#ytPickClient").onclick = async () => {
+  const r = await api.yt_pick_client();
+  if (r.cancel) return;
+  if (r.error) { $("#ytClient").innerHTML = `<span style="color:var(--red)">${esc(r.error)}</span>`; return; }
+  await refreshYt();
+};
+$("#ytConnect").onclick = async () => { renderYt(true); await api.yt_connect(); };
+$("#ytDisconnect").onclick = async () => { S.yt = await api.yt_disconnect(); renderYt(); };
+function onYtConn(r) {
+  if (r.ok) { S.yt = { client: true, channel: r.channel, error: null }; renderYt(); }
+  else { S.yt = { ...(S.yt || {}), error: r.error }; renderYt(); }
+}
+
+// ---------------------------------------------------------------- YouTube: nahrávání
+
+const U = { song: null, meta: null, uploading: false };
+
+async function openUpload(song) {
+  U.song = song;
+  $("#upTitle").textContent = `Nahrát na YouTube · ${song.name}`;
+  $("#upWarn").innerHTML = ""; $("#upFormMsg").textContent = "načítám…";
+  $("#upModal").classList.add("show");
+  const [m, st] = await Promise.all([api.yt_meta(song.key), refreshYt()]);
+  $("#upFormMsg").textContent = "";
+  if (m.error) { $("#upWarn").innerHTML = `<div class="warn err">${esc(m.error)}</div>`; return; }
+  U.meta = m.meta;
+  $("#upName").value = m.meta.title;
+  $("#upDesc").value = m.meta.description;
+  $("#upTags").value = m.meta.tags.join(", ");
+  $("#upPrivacy").value = m.meta.privacy;
+  $("#upThumb").checked = !!m.thumb;
+  $("#upChan").innerHTML = st.channel ? esc(st.channel.title) : "–";
+  const warn = [];
+  if (!st.channel) warn.push(`<div class="warn err">${st.error ? esc(st.error) : "YouTube kanál není připojený."}
+    Připoj ho v <span data-act-open="settings" class="link" style="cursor:pointer;color:var(--blue)">Nastavení → YouTube</span>.</div>`);
+  if (m.previous) warn.push(`<div class="warn">Tohle video už jsi nahrál ${esc(m.previous.uploaded || "")}:
+    <span data-url="${esc(m.previous.url)}">${esc(m.previous.url)}</span>. Nové nahrání vytvoří další video.</div>`);
+  if (m.uploading || U.uploading) warn.push(`<div class="warn">Právě se nahrává jiné video – počkej, až doběhne.</div>`);
+  $("#upWarn").innerHTML = warn.join("");
+  $("#upGo").disabled = !st.channel || m.uploading || U.uploading;
+}
+$("#upWarn").addEventListener("click", e => {
+  if (e.target.closest("[data-act-open=settings]")) { $("#upModal").classList.remove("show"); $("#btnSettings").click(); }
+});
+$("#upClose").onclick = () => $("#upModal").classList.remove("show");
+$("#upGo").onclick = async () => {
+  const meta = {
+    title: $("#upName").value.trim(), description: $("#upDesc").value,
+    tags: $("#upTags").value.split(",").map(t => t.trim()).filter(Boolean),
+    privacy: $("#upPrivacy").value, lang: U.meta?.lang || "",
+  };
+  if (!meta.title) { $("#upFormMsg").textContent = "Video musí mít název."; return; }
+  const r = await api.yt_upload(U.song.key, meta, $("#upThumb").checked);
+  if (r.error) { $("#upFormMsg").textContent = r.error; return; }
+  $("#upModal").classList.remove("show");
+  U.uploading = true;
+  upProgress({ name: U.song.name, pct: 0, msg: "připravuju…" });
+};
+$("#upStop").onclick = () => api.yt_cancel();
+
+function upProgress(d) {
+  $("#upBox").style.display = "";
+  $("#upStop").style.display = "";
+  $("#upNow").innerHTML = `<span class="muted">YouTube ·</span> ${esc(d.name)}`;
+  $("#upBar").classList.toggle("indet", d.pct == null);
+  $("#upBar").firstElementChild.style.width = `${d.pct ?? 0}%`;
+  $("#upMsg").classList.remove("err");
+  $("#upMsg").textContent = d.pct == null ? d.msg : `${d.msg} ${Math.round(d.pct)} %`;
+}
+function upDone(d) {
+  U.uploading = false;
+  $("#upStop").style.display = "none";
+  $("#upBar").classList.remove("indet");
+  $("#upBar").firstElementChild.style.width = d.ok ? "100%" : "0%";
+  $("#upMsg").classList.toggle("err", !d.ok);
+  if (d.ok) {
+    const priv = { private: "soukromé", unlisted: "neveřejné", public: "veřejné" }[d.privacy] || d.privacy;
+    $("#upMsg").innerHTML = `Nahráno (${priv}): <span data-url="${esc(d.url)}">${esc(d.url)}</span>` +
+      (d.warning ? `<br><span style="color:var(--gold)">${esc(d.warning)}</span>` : "");
+  } else $("#upMsg").textContent = d.error;
+}
 
 // ---------------------------------------------------------------- backend -> stránka
 
@@ -656,6 +890,9 @@ window.onBackend = batch => {
     else if (kind === "songs_changed") loadSongs();
     else if (kind === "dl") dlProgress(data.pct, data.msg);
     else if (kind === "dl_done") onDlDone(data);
+    else if (kind === "yt_conn") onYtConn(data);
+    else if (kind === "up") { U.uploading = true; upProgress(data); }
+    else if (kind === "up_done") upDone(data);
   }
 };
 

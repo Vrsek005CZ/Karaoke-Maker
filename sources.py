@@ -106,14 +106,105 @@ _BAD_WORDS = ["live", "cover", "karaoke", "instrumental", "remix", "sped up", "s
               "reverb", "8d", "nightcore", "bass boosted", "reaction", "tutorial", "acoustic"]
 
 
+# Přihlášení k YouTube pro věkově omezená videa: cookies z prohlížeče nebo cookies.txt.
+# Nastavuje GUI přes set_cookies().
+COOKIES = {"browser": "", "file": ""}
+
+BROWSERS = {"firefox": "Firefox", "chrome": "Chrome", "edge": "Edge", "brave": "Brave",
+            "opera": "Opera", "vivaldi": "Vivaldi", "chromium": "Chromium"}
+
+
+def set_cookies(browser: str = "", file: str = ""):
+    COOKIES["browser"] = browser if browser in BROWSERS else ""
+    COOKIES["file"] = file or ""
+
+
+def _cookie_opts() -> dict:
+    if COOKIES["browser"]:
+        return {"cookiesfrombrowser": (COOKIES["browser"], None, None, None)}
+    if COOKIES["file"] and Path(COOKIES["file"]).is_file():
+        return {"cookiefile": COOKIES["file"]}
+    return {}
+
+
 def _ydl_opts(**extra) -> dict:
-    opts = {"quiet": True, "no_warnings": True, "noprogress": True, "noplaylist": True}
+    opts = {"quiet": True, "no_warnings": True, "noprogress": True, "noplaylist": True,
+            "no_color": True, **_cookie_opts()}
     # YouTube dnes potřebuje JavaScript runtime; yt-dlp sám hledá jen deno
     runtimes = {r: {"path": None} for r in ("deno", "node") if shutil.which(r)}
     if runtimes:
         opts["js_runtimes"] = runtimes
     opts.update(extra)
     return opts
+
+
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def friendly_error(ex: Exception) -> str:
+    """Chybu z yt-dlp přeloží na srozumitelnou hlášku s radou, co dělat."""
+    msg = _ANSI_RE.sub("", str(ex)).replace("ERROR: ", "").strip()
+    low = msg.lower()
+    browser = BROWSERS.get(COOKIES["browser"], COOKIES["browser"])
+    if "confirm your age" in low or "age-restricted" in low or "inappropriate for some users" in low:
+        if not (COOKIES["browser"] or COOKIES["file"]):
+            return ("Video je věkově omezené - YouTube chce přihlášení. V Nastavení → YouTube "
+                    "zapni „Přihlášení pro stahování“ (cookies z prohlížeče, kde jsi přihlášený).")
+        return ("Video je věkově omezené a přihlášení nestačí - zkontroluj v Nastavení → YouTube "
+                "tlačítkem Vyzkoušet, že je v prohlížeči opravdu přihlášený účet s ověřeným věkem.")
+    if "could not copy" in low and "cookie" in low:
+        return (f"Nejde přečíst cookies z prohlížeče {browser} - je otevřený a soubor zamyká. "
+                f"Zavři ho úplně (i z lišty), nebo použij Firefox či soubor cookies.txt.")
+    if "dpapi" in low or "app-bound" in low or "failed to decrypt" in low:
+        return (f"Cookies z prohlížeče {browser} jsou zašifrované tak, že je nejde přečíst "
+                f"(Chrome/Edge to tak dělají od roku 2024). Použij Firefox nebo soubor cookies.txt.")
+    if "sign in to confirm you" in low and "bot" in low:
+        return ("YouTube si myslí, že jsi robot - zapni v Nastavení → YouTube přihlášení "
+                "pro stahování, nebo to zkus za chvíli znovu.")
+    if "private video" in low:
+        return "Video je soukromé."
+    if "video unavailable" in low:
+        return "Video není dostupné (smazané, nebo blokované ve tvé zemi)."
+    return msg
+
+
+def check_cookies() -> dict:
+    """
+    Zkusí načíst nastavené cookies a zjistí, jestli obsahují přihlášení k YouTube.
+    Hodnoty cookies nikam nevrací. -> {"ok": bool, "msg": str}
+    """
+    import http.cookiejar
+
+    try:
+        if COOKIES["browser"]:
+            from yt_dlp.cookies import extract_cookies_from_browser
+            jar = extract_cookies_from_browser(COOKIES["browser"])
+            src = BROWSERS.get(COOKIES["browser"], COOKIES["browser"])
+        elif COOKIES["file"]:
+            jar = http.cookiejar.MozillaCookieJar(COOKIES["file"])
+            jar.load(ignore_discard=True, ignore_expires=True)
+            src = Path(COOKIES["file"]).name
+        else:
+            return {"ok": False, "msg": "Přihlášení není nastavené."}
+    except Exception as ex:
+        return {"ok": False, "msg": friendly_error(ex)}
+    yt = [c for c in jar if c.domain.endswith("youtube.com")]
+    if not any(c.name in ("SAPISID", "__Secure-3PSID", "SID") for c in yt):
+        return {"ok": False, "msg": f"{src}: nejsi přihlášený - přihlas se v tom prohlížeči na youtube.com."}
+
+    # cookies tam jsou, ale jestli přihlášení ještě platí, ví jen YouTube
+    try:
+        html = requests.get("https://www.youtube.com/", cookies=jar, headers=BROWSER_UA, timeout=20).text
+    except requests.RequestException as ex:
+        return {"ok": False, "msg": f"Nejde se spojit s YouTube: {ex}"}
+    m = re.search(r'"LOGGED_IN"\s*:\s*(true|false)', html)
+    if m and m.group(1) == "true":
+        return {"ok": True, "msg": f"{src}: přihlášení k YouTube platí ✓ (účet musí mít ověřený věk)"}
+    if m:
+        return {"ok": False, "msg": f"{src}: přihlášení je staré a YouTube ho už neuznává. Otevři {src}, "
+                                    f"přihlas se znovu na youtube.com (a pusť tam to video, ať potvrdíš věk), "
+                                    f"pak to zkus znovu."}
+    return {"ok": True, "msg": f"{src}: cookies přihlášení nalezeny (platnost se nepodařilo ověřit)."}
 
 
 def youtube_search(query: str, duration: float = 0.0, title: str = "") -> str:
@@ -243,7 +334,7 @@ def download(url: str, in_dir: Path, progress: Progress, log: Callable[[str], No
                 log(f"{name}: staženo ({info.get('title')})")
                 out.append((folder, meta))
             except Exception as ex:
-                log(f"{name}: CHYBA - {ex}")
+                log(f"{name}: CHYBA - {friendly_error(ex)}")
         progress(100, "hotovo")
         return out
 

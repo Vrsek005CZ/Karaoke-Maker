@@ -4,3 +4,5 @@ work/
 __pycache__/
 *.pyc
 karaoke_gui.json
+youtube_client.json
+youtube_token.json

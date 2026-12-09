@@ -35,6 +35,7 @@ import webview
 
 import karaoke
 import sources
+import youtube
 
 HERE = Path(__file__).resolve().parent
 SETTINGS_FILE = HERE / "karaoke_gui.json"
@@ -50,6 +51,11 @@ DEFAULTS = {
     "device": "auto",
     "res": "1920x1080",
     "auto_lyrics": True,
+    "yt_cookies_browser": "",   # přihlášení pro stahování věkově omezených videí
+    "yt_cookies_file": "",
+    "yt_privacy": "private",
+    "yt_lyrics": True,          # text písničky do popisu videa
+    "yt_thumb": True,           # miniatura z úvodu videa
 }
 
 
@@ -81,8 +87,14 @@ class Api:
         self._events = queue.Queue()
         self._window = None
         self._editor = None        # okno editoru časování
+        self._upload = None        # threading.Event pro zrušení běžícího nahrávání
         self._base = ""            # http://127.0.0.1:<port>/<token>
+        self._apply_cookies()
         threading.Thread(target=self._pusher, daemon=True).start()
+
+    def _apply_cookies(self):
+        sources.set_cookies(self._settings.get("yt_cookies_browser", ""),
+                            self._settings.get("yt_cookies_file", ""))
 
     # ------------------------------------------------------------ události -> JS
 
@@ -111,6 +123,7 @@ class Api:
         self._settings.update({k: v for k, v in values.items() if k in DEFAULTS})
         SETTINGS_FILE.write_text(json.dumps(self._settings, ensure_ascii=False, indent=1),
                                  encoding="utf-8")
+        self._apply_cookies()
         return self._settings
 
     def pick_folder(self, key: str):
@@ -187,8 +200,14 @@ class Api:
                     manual = bool(json.loads(lj.read_text(encoding="utf-8")).get("manual"))
                 except Exception:
                     pass
+            yt_url = None
+            if (work / "youtube.json").exists():
+                try:
+                    yt_url = json.loads((work / "youtube.json").read_text(encoding="utf-8")).get("url")
+                except Exception:
+                    pass
             res.append({
-                "key": key, "name": s.name, "audio": str(s.audio), "extra": extra,
+                "key": key, "name": s.name, "audio": str(s.audio), "extra": extra, "youtube": yt_url,
                 "txt": str(s.txt) if s.txt else None, "lrc": str(s.lrc) if s.lrc else None,
                 "cover": str(s.cover) if s.cover else None,
                 "stems": (work / "vocals.wav").exists() and (work / "no_vocals.wav").exists(),
@@ -344,8 +363,9 @@ class Api:
                 if self._settings.get("auto_lyrics"):
                     self._auto_lyrics(folder, meta, log)
         except Exception as ex:
-            result = {"ok": False, "error": str(ex)}
-            log(f"CHYBA: {ex}")
+            msg = sources.friendly_error(ex)
+            result = {"ok": False, "error": msg}
+            log(f"CHYBA: {msg}")
         self._downloading = False
         self._push("dl_done", result)
 
@@ -531,6 +551,125 @@ class Api:
         (work / "lyrics.draft.json").unlink(missing_ok=True)
         self._push("songs_changed")
         return self.timing_load(key)
+
+    # ------------------------------------------------------------ YouTube
+
+    def open_url(self, url: str):
+        if isinstance(url, str) and url.startswith("https://"):
+            os.startfile(url)
+
+    def cookies_pick_file(self):
+        res = self._window.create_file_dialog(webview.FileDialog.OPEN,
+                                              file_types=("Cookies (*.txt)", "Vše (*.*)"))
+        if res:
+            self.save_settings({"yt_cookies_file": res[0], "yt_cookies_browser": ""})
+            return res[0]
+        return None
+
+    def cookies_check(self):
+        return sources.check_cookies()
+
+    def yt_status(self):
+        st = {"client": youtube.has_client(), "channel": None, "error": None}
+        if st["client"]:
+            try:
+                st["channel"] = youtube.channel_info()
+            except Exception as ex:
+                st["error"] = str(ex)
+        return st
+
+    def yt_pick_client(self):
+        res = self._window.create_file_dialog(webview.FileDialog.OPEN,
+                                              file_types=("OAuth klient (*.json)", "Vše (*.*)"))
+        if not res:
+            return {"cancel": True}
+        try:
+            project = youtube.set_client_file(res[0])
+        except Exception as ex:
+            return {"error": str(ex)}
+        return {"ok": True, "project": project}
+
+    def yt_connect(self):
+        def run():
+            try:
+                ch = youtube.connect()
+                self._push("yt_conn", {"ok": True, "channel": ch})
+                self._push("log", f"YouTube kanál připojen: {ch['title']}")
+            except Exception as ex:
+                self._push("yt_conn", {"ok": False, "error": str(ex)})
+        threading.Thread(target=run, daemon=True).start()
+        return {"ok": True}
+
+    def yt_disconnect(self):
+        youtube.disconnect()
+        return self.yt_status()
+
+    def yt_meta(self, key: str):
+        sw = self._song_work(key)
+        if sw is None:
+            return {"error": "Písnička nenalezena."}
+        s, work = sw
+        video = Path(self._settings["output"]) / f"{s.name}_karaoke.mp4"
+        lyrics = ""
+        src = karaoke.lyrics_source(s.txt, s.lrc)
+        if src is not None:
+            lyrics = "\n".join(karaoke.read_lyrics_txt(src))
+        meta = youtube.default_meta(s.name, lyrics if self._settings.get("yt_lyrics") else "",
+                                    self._settings.get("lang", ""))
+        meta["privacy"] = self._settings.get("yt_privacy", "private")
+        prev = None
+        if (work / "youtube.json").exists():
+            try:
+                prev = json.loads((work / "youtube.json").read_text(encoding="utf-8"))
+            except Exception:
+                pass
+        return {"name": s.name, "meta": meta, "lyrics": lyrics, "video": video.exists(),
+                "previous": prev, "thumb": self._settings.get("yt_thumb", True),
+                "uploading": self._upload is not None}
+
+    def yt_upload(self, key: str, meta: dict, thumb: bool):
+        if self._upload is not None:
+            return {"error": "Už se nahrává jiné video."}
+        sw = self._song_work(key)
+        if sw is None:
+            return {"error": "Písnička nenalezena."}
+        s, work = sw
+        video = Path(self._settings["output"]) / f"{s.name}_karaoke.mp4"
+        if not video.exists():
+            return {"error": "Video ještě není vyrenderované."}
+        if not youtube.TOKEN_FILE.exists():
+            return {"error": "YouTube kanál není připojený (Nastavení → YouTube)."}
+        self.save_settings({"yt_privacy": meta.get("privacy", "private"), "yt_thumb": bool(thumb)})
+        cancel = threading.Event()
+        self._upload = cancel
+
+        def prog(pct, msg):
+            self._push("up", {"name": s.name, "pct": None if pct < 0 else pct, "msg": msg})
+
+        def run():
+            try:
+                th = youtube.make_thumbnail(video, work / "youtube_thumb.jpg") if thumb else None
+                r = youtube.upload(video, meta, prog, cancel, th)
+                rec = {**r, "title": meta.get("title"), "uploaded": time.strftime("%Y-%m-%d %H:%M")}
+                (work / "youtube.json").write_text(json.dumps(rec, ensure_ascii=False, indent=1),
+                                                   encoding="utf-8")
+                self._push("log", f"Nahráno na YouTube: {s.name} → {r['url']}")
+                if r.get("warning"):
+                    self._push("log", f"! {r['warning']}")
+                self._push("up_done", {"ok": True, "name": s.name, **r})
+            except Exception as ex:
+                self._push("log", f"YouTube CHYBA ({s.name}): {ex}")
+                self._push("up_done", {"ok": False, "name": s.name, "error": str(ex)})
+            finally:
+                self._upload = None
+                self._push("songs_changed")
+
+        threading.Thread(target=run, daemon=True).start()
+        return {"ok": True}
+
+    def yt_cancel(self):
+        if self._upload is not None:
+            self._upload.set()
 
     def _audio_file(self, key: str, track: str):
         sw = self._song_work(key)
